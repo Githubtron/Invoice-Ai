@@ -18,10 +18,9 @@ from app.utils import format_inr
 
 def is_llm_configured() -> bool:
     return bool(
-        settings.openai_api_key.strip()
-        or os.getenv("OPENAI_API_KEY", "").strip()
-        or os.getenv("ANTHROPIC_API_KEY", "").strip()
-        or os.getenv("GEMINI_API_KEY", "").strip()
+        settings.nvidia_nim_api_key.strip()
+        or os.getenv("NVIDIA_NIM_API_KEY", "").strip()
+        or os.getenv("NVIDIA_API_KEY", "").strip()
     )
 
 
@@ -250,7 +249,7 @@ def run_assistant_query(db: Session, user: User, prompt: str) -> tuple[str, bool
 
     if not is_llm_configured():
         msg = (
-            "No AI API key is configured in `.env` (`OPENAI_API_KEY`). "
+            "No AI API key is configured in `.env` (`NVIDIA_NIM_API_KEY`). "
             "Add your key to enable live AI responses. Meanwhile, you can view "
             "[Overdue Invoices](/invoices?status=overdue), [All Open Dues](/invoices?status=unpaid_all), "
             "or your [Dashboard](/dashboard)."
@@ -258,8 +257,11 @@ def run_assistant_query(db: Session, user: User, prompt: str) -> tuple[str, bool
         _log_llm_call(db, user.id, clean_prompt, msg, "none", tokens_used=0, cache_hit=False)
         return msg, False
 
-    if settings.openai_api_key and not os.getenv("OPENAI_API_KEY"):
-        os.environ["OPENAI_API_KEY"] = settings.openai_api_key
+    api_key = settings.nvidia_nim_api_key.strip() or os.getenv("NVIDIA_API_KEY", "").strip()
+    if api_key and not os.getenv("NVIDIA_NIM_API_KEY"):
+        os.environ["NVIDIA_NIM_API_KEY"] = api_key
+    if settings.nvidia_nim_api_base and not os.getenv("NVIDIA_NIM_API_BASE"):
+        os.environ["NVIDIA_NIM_API_BASE"] = settings.nvidia_nim_api_base
 
     messages = [
         {

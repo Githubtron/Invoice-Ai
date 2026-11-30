@@ -43,6 +43,7 @@ def test_assistant_without_api_key_is_friendly_and_streams():
         page = client.get("/assistant")
         assert page.status_code == 200
         assert "No LLM API key is set" in page.text
+        assert "NVIDIA_NIM_API_KEY" in page.text
         csrf = _csrf(page.text)
 
         sse = client.post(
@@ -54,7 +55,25 @@ def test_assistant_without_api_key_is_friendly_and_streams():
         assert "text/event-stream" in sse.headers["content-type"]
         full = _decode_sse(sse.text)
         assert "No AI API key" in full
+        assert "NVIDIA_NIM_API_KEY" in full
         assert "/invoices?status=overdue" in full
+
+
+def test_nvidia_nim_settings_and_env_detection(monkeypatch):
+    from app.config import settings
+    from app.services.assistant_service import is_llm_configured
+
+    assert settings.litellm_model.startswith("nvidia_nim/")
+    monkeypatch.delenv("NVIDIA_NIM_API_KEY", raising=False)
+    monkeypatch.delenv("NVIDIA_API_KEY", raising=False)
+    assert is_llm_configured() is False
+
+    monkeypatch.setenv("NVIDIA_NIM_API_KEY", "nvapi-test-key")
+    assert is_llm_configured() is True
+
+    monkeypatch.delenv("NVIDIA_NIM_API_KEY", raising=False)
+    monkeypatch.setenv("NVIDIA_API_KEY", "nvapi-fallback-key")
+    assert is_llm_configured() is True
 
 
 def test_assistant_tool_calling_cache_and_llm_logs(monkeypatch):

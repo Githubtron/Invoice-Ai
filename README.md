@@ -35,6 +35,7 @@ Copy `.env.example` to `.env`:
 ```powershell
 Copy-Item .env.example .env
 ```
+To enable the optional AI Assistant, set `NVIDIA_NIM_API_KEY` in `.env` (uses `LITELLM_MODEL=nvidia_nim/meta/llama-3.1-70b-instruct` by default).
 
 ### 4. (Optional) Install Tesseract OCR on Windows for Scan Bill
 1. Download the Windows installer from [UB-Mannheim Tesseract](https://github.com/UB-Mannheim/tesseract/wiki).

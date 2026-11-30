@@ -21,8 +21,9 @@ class Settings:
     tesseract_cmd: str = os.getenv("TESSERACT_CMD", "")
 
     # Optional AI Assistant
-    litellm_model: str = os.getenv("LITELLM_MODEL", "gpt-4o-mini")
-    openai_api_key: str = os.getenv("OPENAI_API_KEY", "")
+    litellm_model: str = os.getenv("LITELLM_MODEL", "nvidia_nim/meta/llama-3.1-70b-instruct")
+    nvidia_nim_api_key: str = os.getenv("NVIDIA_NIM_API_KEY", "") or os.getenv("NVIDIA_API_KEY", "")
+    nvidia_nim_api_base: str = os.getenv("NVIDIA_NIM_API_BASE", "https://integrate.api.nvidia.com/v1")
 
 
 settings = Settings()

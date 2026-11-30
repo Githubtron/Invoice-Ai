@@ -14,7 +14,7 @@
 {% block content %}
 {% if not api_configured %}
 <div class="alert alert-info" role="status">
-  <strong>Optional AI Assistant:</strong> No LLM API key is set in <code>.env</code> (<code>OPENAI_API_KEY</code>).
+  <strong>Optional AI Assistant:</strong> No LLM API key is set in <code>.env</code> (<code>NVIDIA_NIM_API_KEY</code>).
   The rest of InvoiceAI works fully offline. Add an API key in <code>.env</code> and restart to enable live AI answers.
 </div>
 {% endif %}
