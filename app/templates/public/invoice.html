@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Invoice {{ invoice.invoice_number }} — {{ owner.business_name or owner.name }}</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body style="background: var(--bg); padding: 1.25rem 1rem 3rem;">
+  <main style="max-width: 820px; margin: 0 auto;">
+    {% if expired %}
+      <div class="error-card" style="margin: 3rem auto;">
+        <p class="error-code" style="font-size: 1.5rem;">Link Expired</p>
+        <h1>This invoice link has expired</h1>
+        <p>Please contact <strong>{{ owner.business_name or owner.name }}</strong>{% if owner.phone %} at {{ owner.phone }}{% endif %} for a fresh payment link.</p>
+      </div>
+    {% else %}
+      <div class="card" style="margin-bottom: 1rem;">
+        <div class="page-header" style="margin-bottom: 0.75rem;">
+          <div>
+            <h1 class="page-title" style="margin-bottom: 0.15rem;">{{ owner.business_name or owner.name }}</h1>
+            <p class="page-subtitle" style="margin: 0;">
+              {% if owner.address %}{{ owner.address }}{% endif %}
+              {% if owner.phone %} &middot; {{ owner.phone }}{% endif %}
+              {% if owner.gst_number %} &middot; GSTIN: {{ owner.gst_number }}{% endif %}
+            </p>
+          </div>
+          <div style="text-align: right;">
+            <div style="font-weight: 700; font-size: 1.1rem;">{{ invoice.invoice_number }}</div>
+            <span class="badge badge-{{ invoice.status }}">{{ invoice.status | replace('_', ' ') }}</span>
+          </div>
+        </div>
+
+        <hr style="border: none; border-top: 1px solid var(--border); margin: 0.9rem 0;">
+
+        <div class="grid-2">
+          <div>
+            <div class="form-hint" style="text-transform: uppercase; font-weight: 700;">Billed To</div>
+            <strong>{{ customer.name }}</strong>
+            {% if customer.address %}<div class="form-hint">{{ customer.address }}</div>{% endif %}
+            {% if customer.phone %}<div class="form-hint">Phone: {{ customer.phone }}</div>{% endif %}
+            {% if customer.gst_number %}<div class="form-hint">GSTIN: {{ customer.gst_number }}</div>{% endif %}
+          </div>
+          <div style="text-align: left;">
+            <div class="form-hint">Issue Date: <strong>{{ invoice.issue_date.strftime('%d %b %Y') }}</strong></div>
+            <div class="form-hint">Due Date: <strong>{{ invoice.due_date.strftime('%d %b %Y') }}</strong></div>
+            <div style="margin-top: 0.65rem;">
+              <a href="/pay/{{ token }}/pdf" class="btn btn-secondary btn-sm">Download PDF</a>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom: 1rem;">
+        <h2 class="card-title">Invoice Items</h2>
+        <div class="table-wrap" style="border: none; box-shadow: none;">
+          <table class="data-table responsive-table">
+            <thead>
+              <tr>
+                <th>Item</th>
+                <th class="text-right">Qty</th>
+                <th class="text-right">Rate</th>
+                <th class="text-right">GST</th>
+                <th class="text-right">Amount</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for item in invoice.items %}
+              <tr>
+                <td data-label="Item">{{ item.description }}</td>
+                <td data-label="Qty" class="text-right">{{ item.quantity }}</td>
+                <td data-label="Rate" class="text-right">{{ item.unit_price | inr }}</td>
+                <td data-label="GST" class="text-right">{{ item.tax_rate }}%</td>
+                <td data-label="Amount" class="text-right"><strong>{{ item.total_paise | inr }}</strong></td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+
+        <div class="totals-box" style="margin-top: 1rem;">
+          <div class="totals-row"><span>Subtotal</span><span>{{ invoice.subtotal_paise | inr }}</span></div>
+          <div class="totals-row"><span>GST</span><span>{{ invoice.tax_paise | inr }}</span></div>
+          {% if invoice.discount_paise > 0 %}
+          <div class="totals-row"><span>Discount</span><span>-{{ invoice.discount_paise | inr }}</span></div>
+          {% endif %}
+          <div class="totals-row"><span>Total</span><strong>{{ invoice.total_paise | inr }}</strong></div>
+          <div class="totals-row"><span>Paid</span><strong style="color: var(--success);">{{ invoice.paid_paise | inr }}</strong></div>
+          <div class="totals-row totals-grand">
+            <span>Balance Due</span>
+            <span>{{ invoice.balance_due_paise | inr }}</span>
+          </div>
+        </div>
+
+        {% if invoice.notes %}
+        <p class="form-hint" style="margin-top: 1rem;"><strong>Notes:</strong> {{ invoice.notes }}</p>
+        {% endif %}
+      </div>
+
+      {% if invoice.balance_due_paise > 0 and not invoice.is_draft %}
+      <div class="card" style="text-align: center;">
+        <h2 class="card-title">Pay Online</h2>
+        <p class="form-hint">Amount due: <strong>{{ invoice.balance_due_paise | inr }}</strong></p>
+        {% block pay_action %}
+        <p class="form-hint">Online payment checkout (MockPay) will appear here in Phase 4.</p>
+        {% endblock %}
+      </div>
+      {% elif invoice.status == 'paid' %}
+      <div class="alert alert-success" style="text-align: center;">
+        <strong>Paid in full.</strong> Thank you for your payment!
+      </div>
+      {% endif %}
+    {% endif %}
+  </main>
+</body>
+</html>

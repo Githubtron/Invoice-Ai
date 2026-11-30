@@ -4,7 +4,7 @@ from datetime import date, datetime, timedelta
 from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, Depends, Form, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
@@ -20,6 +20,7 @@ from app.services.invoice_service import (
     process_manual_refund,
     record_manual_payment,
 )
+from app.services.pdf_service import generate_invoice_pdf
 
 router = APIRouter(prefix="/invoices", tags=["invoices"])
 
@@ -766,3 +767,27 @@ def refund_invoice_route(
     resp = RedirectResponse(url=f"/invoices/{inv.id}", status_code=303)
     add_flash(resp, f"Processed refund of ₹{amount_paise / 100:,.2f}.", "success")
     return resp
+
+
+@router.get("/{invoice_id}/pdf")
+def download_invoice_pdf(
+    request: Request,
+    invoice_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    inv = _get_user_invoice(db, user.id, invoice_id)
+    if not inv:
+        return request.app.state.templates.TemplateResponse(request=request, name="errors/404.html", status_code=404)
+
+    if not inv.share_token:
+        inv.share_token = secrets.token_urlsafe(16)
+        db.commit()
+
+    pay_url = f"{str(request.base_url).rstrip('/')}/pay/{inv.share_token}"
+    pdf_bytes = generate_invoice_pdf(inv, user, pay_url)
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{inv.invoice_number}.pdf"'},
+    )

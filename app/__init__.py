@@ -20,7 +20,7 @@ from app.auth import (
 from app.config import settings
 from app.database import SessionLocal, init_db
 from app.models import User
-from app.routes import auth_routes, customers, dashboard, invoices, items
+from app.routes import auth_routes, customers, dashboard, invoices, items, public
 from app.utils import format_inr
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -90,6 +90,7 @@ def create_app() -> FastAPI:
     app.include_router(customers.router)
     app.include_router(items.router)
     app.include_router(invoices.router)
+    app.include_router(public.router)
 
     @app.exception_handler(404)
     async def not_found_handler(request: Request, _exc):
