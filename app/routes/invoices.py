@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.auth import add_flash, get_current_user, require_csrf
 from app.database import get_db
+from app.mockpay.provider import MockPayProvider
 from app.models import Customer, Invoice, Item, PaymentAttempt, PaymentOrder, User
 from app.routes.dashboard import render_app_page
 from app.services.invoice_service import (
@@ -17,9 +18,9 @@ from app.services.invoice_service import (
     generate_invoice_number,
     load_user_invoices,
     parse_rupees_to_paise,
-    process_manual_refund,
     record_manual_payment,
 )
+from app.services.payment_service import refund_via_provider
 from app.services.pdf_service import generate_invoice_pdf
 
 router = APIRouter(prefix="/invoices", tags=["invoices"])
@@ -732,6 +733,7 @@ def record_payment_route(
 
 @router.post("/{invoice_id}/refund", dependencies=[Depends(require_csrf)])
 def refund_invoice_route(
+    request: Request,
     invoice_id: int,
     payment_attempt_id: int = Form(...),
     amount_rupees: str = Form("0"),
@@ -761,11 +763,40 @@ def refund_invoice_route(
         add_flash(resp, "Refund amount must be greater than ₹0.", "error")
         return resp
 
-    process_manual_refund(db, target_attempt, amount_paise, reason=reason)
-    db.commit()
+    try:
+        provider = MockPayProvider(request.app)
+        refund_via_provider(db, provider, target_attempt, amount_paise, reason=reason)
+    except Exception as exc:
+        resp = RedirectResponse(url=f"/invoices/{inv.id}", status_code=303)
+        add_flash(resp, f"Refund failed: {exc}", "error")
+        return resp
 
     resp = RedirectResponse(url=f"/invoices/{inv.id}", status_code=303)
     add_flash(resp, f"Processed refund of ₹{amount_paise / 100:,.2f}.", "success")
+    return resp
+
+
+@router.post("/{invoice_id}/expiry", dependencies=[Depends(require_csrf)])
+def set_link_expiry(
+    invoice_id: int,
+    days: int = Form(0),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    inv = _get_user_invoice(db, user.id, invoice_id)
+    if not inv:
+        return RedirectResponse(url="/invoices", status_code=303)
+
+    if days <= 0:
+        inv.share_token_expires_at = None
+        msg = "Payment link expiry removed."
+    else:
+        from datetime import timezone
+        inv.share_token_expires_at = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(days=days)
+        msg = f"Payment link set to expire in {days} day(s)."
+    db.commit()
+    resp = RedirectResponse(url=f"/invoices/{inv.id}", status_code=303)
+    add_flash(resp, msg, "success")
     return resp
 
 

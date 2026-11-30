@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MockPay Checkout — {{ order.receipt or order.order_id }}</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="https://unpkg.com/alpinejs@3.14.8/dist/cdn.min.js" defer></script>
+</head>
+<body style="background: #0f172a; min-height: 100vh; padding: 1rem 0.75rem 3rem;">
+  <div style="max-width: 780px; margin: 0 auto;">
+    <!-- Clear TEST MODE banner -->
+    <div style="background: #f59e0b; color: #0f172a; padding: 0.55rem 1rem; border-radius: 8px; font-weight: 700; font-size: 0.88rem; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1rem;">
+      <span>TEST MODE — MockPay Gateway (No real money is charged)</span>
+      <a href="/mockpay/control" target="_blank" style="color: #0f172a; text-decoration: underline;">Demo Control Panel</a>
+    </div>
+
+    <div class="card" style="padding: 1.35rem;">
+      <div class="page-header" style="margin-bottom: 0.9rem;">
+        <div>
+          <div class="form-hint" style="font-weight: 700; color: var(--primary);">MOCKPAY SECURE CHECKOUT</div>
+          <h1 class="page-title" style="margin: 0;">{{ order.amount | inr }}</h1>
+          <p class="form-hint" style="margin: 0.15rem 0 0;">
+            Order <code>{{ order.order_id }}</code> &middot; Receipt: {{ order.receipt or '-' }}
+          </p>
+        </div>
+        <div style="text-align: right; font-size: 0.82rem; color: var(--muted);">
+          <div>Gateway Fee (2% + 18% GST): {{ (fee + tax_fee) | inr }}</div>
+          <div>Merchant Net Payout: <strong>{{ net_payout | inr }}</strong></div>
+        </div>
+      </div>
+
+      {% if expired %}
+        <div class="alert alert-error">
+          <strong>Checkout Session Expired.</strong> Payment sessions expire after 15 minutes for security.
+        </div>
+        <a href="{{ order.callback_url or '/' }}" class="btn">Return to Merchant Invoice</a>
+      {% elif order.status == 'paid' %}
+        <div class="alert alert-success">
+          <strong>This order is already paid.</strong>
+        </div>
+        <a href="{{ order.callback_url }}?order_id={{ order.order_id }}" class="btn">View Receipt</a>
+      {% else %}
+        {% if error %}
+          <div class="alert alert-error" role="alert">{{ error }}</div>
+        {% endif %}
+
+        {% if failed_payment %}
+          <div class="alert alert-error" role="alert">
+            <strong>Previous attempt failed ({{ failed_payment.error_code }}):</strong>
+            {{ failed_payment.error_description }} — Try another payment method below.
+          </div>
+        {% endif %}
+
+        <div x-data="{ tab: 'upi' }">
+          <div class="action-row" style="margin-bottom: 1rem; border-bottom: 1px solid var(--border); padding-bottom: 0.75rem;">
+            <button type="button" class="btn btn-sm" :class="tab === 'upi' ? '' : 'btn-secondary'" @click="tab = 'upi'">UPI / QR</button>
+            <button type="button" class="btn btn-sm" :class="tab === 'card' ? '' : 'btn-secondary'" @click="tab = 'card'">Card (3DS OTP)</button>
+            <button type="button" class="btn btn-sm" :class="tab === 'netbanking' ? '' : 'btn-secondary'" @click="tab = 'netbanking'">Netbanking</button>
+          </div>
+
+          <!-- UPI Tab -->
+          <form x-show="tab === 'upi'" method="post" action="/mockpay/checkout/{{ order.order_id }}/upi" class="form-stack">
+            <div class="grid-2" style="align-items: center;">
+              <div class="form-group">
+                <label for="upi_id" class="form-label">Enter UPI ID</label>
+                <input id="upi_id" name="upi_id" type="text" class="form-control" value="success@upi" placeholder="success@upi" required>
+                <span class="form-hint">Try: <code>success@upi</code>, <code>fail@upi</code>, <code>timeout@upi</code>, <code>pending@upi</code></span>
+              </div>
+              <div style="text-align: center; padding: 0.75rem; border: 1px dashed var(--border); border-radius: 8px; background: var(--surface-alt);">
+                <div style="font-size: 0.78rem; font-weight: 700; color: var(--muted); margin-bottom: 0.25rem;">SIMULATED UPI QR</div>
+                <div style="display: inline-block; padding: 0.5rem 0.8rem; background: #fff; border: 2px solid #0f172a; font-family: monospace; font-size: 0.75rem;">
+                  [QR: {{ order.amount | inr }}]
+                </div>
+              </div>
+            </div>
+            <button type="submit" class="btn">Pay {{ order.amount | inr }} with UPI</button>
+          </form>
+
+          <!-- Card Tab -->
+          <form x-show="tab === 'card'" x-cloak method="post" action="/mockpay/checkout/{{ order.order_id }}/card" class="form-stack">
+            <div class="form-group">
+              <label for="card_number" class="form-label">Card Number</label>
+              <input id="card_number" name="card_number" type="text" class="form-control" placeholder="4111 1111 1111 1111" required>
+            </div>
+            <div class="grid-2">
+              <div class="form-group">
+                <label for="expiry" class="form-label">Expiry (MM/YY)</label>
+                <input id="expiry" name="expiry" type="text" class="form-control" value="12/29" placeholder="MM/YY" required>
+              </div>
+              <div class="form-group">
+                <label for="cvv" class="form-label">CVV</label>
+                <input id="cvv" name="cvv" type="password" class="form-control" value="123" maxlength="4" required>
+              </div>
+            </div>
+            <p class="form-hint" style="margin: 0;">We never store full card numbers or CVV — only last 4 digits and network.</p>
+            <button type="submit" class="btn">Continue to 3-D Secure OTP</button>
+          </form>
+
+          <!-- Netbanking Tab -->
+          <form x-show="tab === 'netbanking'" x-cloak method="post" action="/mockpay/checkout/{{ order.order_id }}/netbanking" class="form-stack">
+            <div class="form-group">
+              <label for="bank_name" class="form-label">Select Your Bank</label>
+              <select id="bank_name" name="bank_name" class="form-control">
+                {% for bank in banks %}
+                <option value="{{ bank }}">{{ bank }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <button type="submit" class="btn">Proceed to Bank Login</button>
+          </form>
+        </div>
+
+        <!-- Deterministic Test Inputs Reference -->
+        <div style="margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid var(--border);">
+          <strong style="font-size: 0.88rem;">Deterministic Test Inputs (Test Mode)</strong>
+          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.5rem; margin-top: 0.5rem; font-size: 0.82rem; color: var(--text-secondary);">
+            <div><code>success@upi</code> → Succeeds</div>
+            <div><code>fail@upi</code> → Declined</div>
+            <div><code>timeout@upi</code> → Times out</div>
+            <div><code>pending@upi</code> → Pending 2.5s then succeeds</div>
+            <div><code>4111 1111 1111 1111</code> → Card success (OTP: <code>123456</code>)</div>
+            <div><code>4000 0000 0000 0002</code> → Card declined</div>
+            <div><code>4000 0000 0000 0069</code> → Expired card</div>
+            <div><code>4000 0000 0000 0127</code> → Insufficient funds</div>
+            <div>OTP <code>000000</code> → Wrong OTP retry</div>
+            <div><code>Demo Down Bank</code> → Bank outage</div>
+          </div>
+        </div>
+      {% endif %}
+    </div>
+  </div>
+</body>
+</html>

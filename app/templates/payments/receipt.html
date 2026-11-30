@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Payment Receipt — {{ attempt.mockpay_payment_id }}</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <style>
+    @media print {
+      .no-print { display: none !important; }
+      body { background: #fff !important; }
+    }
+  </style>
+</head>
+<body class="error-page">
+  <main class="error-card" style="max-width: 540px; text-align: left;">
+    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
+      <div>
+        <div class="form-hint" style="font-weight: 700;">PAYMENT RECEIPT</div>
+        <h1 style="margin: 0; font-size: 1.35rem;">{{ owner.business_name or owner.name }}</h1>
+      </div>
+      <span class="badge badge-{{ 'paid' if attempt.status == 'captured' else 'refunded' }}">{{ attempt.status }}</span>
+    </div>
+
+    <div class="totals-box" style="max-width: 100%; margin-bottom: 1rem;">
+      <div class="totals-row"><span>Receipt For</span><strong>{{ invoice.invoice_number }}</strong></div>
+      <div class="totals-row"><span>Customer</span><span>{{ customer.name }}</span></div>
+      <div class="totals-row"><span>Payment ID</span><code>{{ attempt.mockpay_payment_id }}</code></div>
+      <div class="totals-row"><span>Method</span><span>{{ attempt.method | upper }}{% if attempt.card_last4 %} •••• {{ attempt.card_last4 }}{% endif %}{% if attempt.upi_id %} ({{ attempt.upi_id }}){% endif %}</span></div>
+      <div class="totals-row"><span>Date</span><span>{{ attempt.created_at.strftime('%d %b %Y, %H:%M') }}</span></div>
+      <div class="totals-row totals-grand"><span>Amount Paid</span><span>{{ attempt.amount | inr }}</span></div>
+    </div>
+
+    <div class="action-row no-print">
+      <button type="button" onclick="window.print()" class="btn">Print Receipt</button>
+      <a href="{{ back_url }}" class="btn btn-secondary">Back</a>
+    </div>
+  </main>
+</body>
+</html>

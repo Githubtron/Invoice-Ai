@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>3-D Secure OTP — MockPay</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="error-page" style="background: #0f172a;">
+  <main class="error-card" style="text-align: left;">
+    <div style="background: #f59e0b; color: #0f172a; padding: 0.35rem 0.65rem; border-radius: 6px; font-weight: 700; font-size: 0.78rem; margin-bottom: 1rem; text-align: center;">
+      TEST MODE — 3-D SECURE AUTHENTICATION
+    </div>
+
+    <h1 style="margin: 0 0 0.25rem; font-size: 1.25rem;">Verify Card OTP</h1>
+    <p class="form-hint" style="margin-top: 0;">
+      {{ payment.card_network }} ending in <strong>•••• {{ payment.card_last4 }}</strong> &middot; Amount: <strong>{{ order.amount | inr }}</strong>
+    </p>
+
+    {% if msg %}<div class="alert alert-info">{{ msg }}</div>{% endif %}
+    {% if err %}<div class="alert alert-error">{{ err }}</div>{% endif %}
+
+    <form method="post" action="/mockpay/checkout/{{ order.order_id }}/otp/{{ payment.payment_id }}" class="form-stack">
+      <div class="form-group">
+        <label for="otp" class="form-label">Enter 6-digit OTP ({{ remaining_attempts }} attempts left)</label>
+        <input id="otp" name="otp" type="text" class="form-control" maxlength="6" placeholder="123456">
+        <span class="form-hint">Use <code>123456</code> to pass, or <code>000000</code> to test wrong OTP.</span>
+      </div>
+      <div class="action-row">
+        <button type="submit" name="action" value="verify" class="btn">Verify &amp; Pay</button>
+        <button type="submit" name="action" value="resend" class="btn btn-secondary" formnovalidate>Resend OTP</button>
+        <button type="submit" name="action" value="abandon" class="btn btn-danger btn-sm" formnovalidate>Cancel</button>
+      </div>
+    </form>
+  </main>
+</body>
+</html>

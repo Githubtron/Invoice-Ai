@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Payment Status — {{ invoice.invoice_number }}</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="error-page">
+  <main class="error-card" style="max-width: 520px; text-align: left;">
+    {% if outcome == 'success' %}
+      <div class="alert alert-success">
+        <strong>Payment Confirmed!</strong> Verified directly with MockPay.
+      </div>
+      <h1 style="margin: 0 0 0.35rem;">Thank you for your payment</h1>
+      <p class="form-hint">
+        Paid <strong>{{ attempt.amount | inr }}</strong> via {{ attempt.method | upper }} for invoice <strong>{{ invoice.invoice_number }}</strong>.
+      </p>
+      <div class="totals-box" style="max-width: 100%; margin: 1rem 0;">
+        <div class="totals-row"><span>Payment ID</span><code>{{ attempt.mockpay_payment_id }}</code></div>
+        <div class="totals-row"><span>Invoice Total</span><span>{{ invoice.total_paise | inr }}</span></div>
+        <div class="totals-row"><span>Remaining Balance</span><strong>{{ invoice.balance_due_paise | inr }}</strong></div>
+      </div>
+      <div class="action-row">
+        <a href="/pay/{{ token }}/receipt/{{ attempt.id }}" class="btn btn-secondary">Printable Receipt</a>
+        <a href="/pay/{{ token }}" class="btn">Back to Invoice</a>
+      </div>
+
+    {% elif outcome == 'failed' %}
+      <div class="alert alert-error">
+        <strong>Payment Failed</strong> ({{ attempt.error_code or 'FAILED' }})
+      </div>
+      <h1 style="margin: 0 0 0.35rem;">Could not complete payment</h1>
+      <p class="form-hint">{{ attempt.error_description or 'The payment attempt did not succeed. No money was charged.' }}</p>
+      <div class="action-row" style="margin-top: 1rem;">
+        {% if order %}
+        <a href="/mockpay/checkout/{{ order.mockpay_order_id }}" class="btn">Retry with Another Method</a>
+        {% endif %}
+        <a href="/pay/{{ token }}" class="btn btn-secondary">Back to Invoice</a>
+      </div>
+
+    {% else %}
+      <div class="alert alert-warning">
+        <strong>Payment Pending Confirmation</strong>
+      </div>
+      <h1 style="margin: 0 0 0.35rem;">Waiting for gateway confirmation</h1>
+      <p class="form-hint">We checked MockPay and this order is still pending. Please refresh in a few seconds.</p>
+      <div class="action-row" style="margin-top: 1rem;">
+        <a href="{{ request.url }}" class="btn">Refresh Status</a>
+        <a href="/pay/{{ token }}" class="btn btn-secondary">Back to Invoice</a>
+      </div>
+    {% endif %}
+  </main>
+</body>
+</html>

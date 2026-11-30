@@ -49,11 +49,22 @@
       </div>
     </div>
 
-    <div class="action-row">
+    <div class="action-row" style="margin-bottom: 0.75rem;">
       <a href="{{ wa_link }}" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">Share on WhatsApp</a>
       <a href="/pay/{{ invoice.share_token }}" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">Open Public Link</a>
       <a href="/invoices/{{ invoice.id }}/pdf" class="btn btn-secondary btn-sm">Download PDF</a>
     </div>
+    <form method="post" action="/invoices/{{ invoice.id }}/expiry" class="action-row" style="font-size: 0.85rem;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label for="exp-days" class="form-hint">Link expiry:</label>
+      <select id="exp-days" name="days" class="form-control" style="width: auto; min-height: 34px; padding: 0.2rem 0.5rem; font-size: 0.85rem;">
+        <option value="0" {% if not invoice.share_token_expires_at %}selected{% endif %}>No expiry</option>
+        <option value="1">1 day</option>
+        <option value="7">7 days</option>
+        <option value="30">30 days</option>
+      </select>
+      <button type="submit" class="btn btn-secondary btn-sm" style="min-height: 34px;">Set</button>
+    </form>
   </section>
 
   <!-- Summary -->

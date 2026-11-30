@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import quote
@@ -19,8 +20,15 @@ from app.auth import (
 )
 from app.config import settings
 from app.database import SessionLocal, init_db
+from app.mockpay import api as mockpay_api
+from app.mockpay import checkout as mockpay_checkout
+from app.mockpay import control as mockpay_control
+from app.mockpay.provider import MockPayProvider
+from app.mockpay.store import init_mockpay_db
+from app.mockpay.webhook import set_webhook_app
 from app.models import User
-from app.routes import auth_routes, customers, dashboard, invoices, items, public
+from app.routes import auth_routes, customers, dashboard, invoices, items, payments, public
+from app.services.payment_service import reconcile_stale_orders
 from app.utils import format_inr
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -31,10 +39,28 @@ templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 templates.env.filters["inr"] = format_inr
 
 
+async def _reconcile_loop(app: FastAPI):
+    """Periodically check stale pending MockPay orders in case a webhook was dropped."""
+    provider = MockPayProvider(app)
+    while True:
+        await asyncio.sleep(30)
+        try:
+            with SessionLocal() as db:
+                reconcile_stale_orders(db, provider)
+        except Exception:
+            pass
+
+
 @asynccontextmanager
-async def lifespan(_app: FastAPI):
+async def lifespan(app: FastAPI):
     init_db()
-    yield
+    init_mockpay_db()
+    set_webhook_app(app)
+    task = asyncio.create_task(_reconcile_loop(app))
+    try:
+        yield
+    finally:
+        task.cancel()
 
 
 def create_app() -> FastAPI:
@@ -90,7 +116,13 @@ def create_app() -> FastAPI:
     app.include_router(customers.router)
     app.include_router(items.router)
     app.include_router(invoices.router)
+    app.include_router(payments.router)
     app.include_router(public.router)
+
+    # Decoupled MockPay payment gateway module
+    app.include_router(mockpay_api.router)
+    app.include_router(mockpay_checkout.router)
+    app.include_router(mockpay_control.router)
 
     @app.exception_handler(404)
     async def not_found_handler(request: Request, _exc):

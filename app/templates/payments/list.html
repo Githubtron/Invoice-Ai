@@ -1,0 +1,114 @@
+{% extends "base.html" %}
+{% block title %}Payments — InvoiceAI{% endblock %}
+
+{% block page_header %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Payments</h1>
+    <p class="page-subtitle">Track online MockPay &amp; offline payments, gateway fees, and webhook event timelines.</p>
+  </div>
+  <div class="action-row">
+    <a href="/mockpay/control" target="_blank" class="btn btn-secondary btn-sm">MockPay Control Panel</a>
+    <form method="post" action="/payments/reconcile">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="btn btn-sm">Reconcile Pending</button>
+    </form>
+  </div>
+</div>
+{% endblock %}
+
+{% block content %}
+<div class="kpi-grid" style="grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));">
+  <div class="kpi-card">
+    <div class="kpi-label">Gross Captured</div>
+    <div class="kpi-value">{{ total_captured | inr }}</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">Gateway Fees (2% + 18% GST)</div>
+    <div class="kpi-value">{{ total_fees | inr }}</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">Net Payout</div>
+    <div class="kpi-value" style="color: var(--success);">{{ net_settled | inr }}</div>
+  </div>
+</div>
+
+<form method="get" action="/payments" class="filter-bar">
+  <div class="filter-field" style="max-width: 240px;">
+    <label for="pay-status" class="form-label">Status Filter</label>
+    <select id="pay-status" name="status" class="form-control">
+      <option value="">All statuses</option>
+      <option value="captured" {% if status_filter == 'captured' %}selected{% endif %}>Captured</option>
+      <option value="failed" {% if status_filter == 'failed' %}selected{% endif %}>Failed</option>
+      <option value="refunded" {% if status_filter == 'refunded' %}selected{% endif %}>Refunded</option>
+      <option value="created" {% if status_filter == 'created' %}selected{% endif %}>Pending / Created</option>
+    </select>
+  </div>
+  <button type="submit" class="btn btn-secondary">Apply</button>
+  {% if status_filter %}
+    <a href="/payments" class="btn btn-secondary">Clear</a>
+  {% endif %}
+</form>
+
+{% if attempts %}
+<div class="table-wrap">
+  <table class="data-table responsive-table">
+    <thead>
+      <tr>
+        <th>Payment &amp; Method</th>
+        <th>Invoice</th>
+        <th>Status</th>
+        <th class="text-right">Amount</th>
+        <th class="text-right">Fee + GST</th>
+        <th class="text-right">Net Payout</th>
+        <th class="text-right">Actions</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for att in attempts %}
+      {% set inv = att.order.invoice %}
+      <tr>
+        <td data-label="Payment">
+          <strong>{{ att.method | upper }}</strong>
+          {% if att.card_last4 %}<span class="form-hint">•••• {{ att.card_last4 }} ({{ att.card_network }})</span>{% endif %}
+          {% if att.upi_id %}<span class="form-hint">{{ att.upi_id }}</span>{% endif %}
+          {% if att.bank_name %}<span class="form-hint">{{ att.bank_name }}</span>{% endif %}
+          <div class="form-hint"><code>{{ att.mockpay_payment_id }}</code> &middot; {{ att.created_at.strftime('%d %b, %H:%M') }}</div>
+          {% if att.events %}
+          <details style="margin-top: 0.35rem;">
+            <summary class="form-hint" style="cursor: pointer; color: var(--primary);">Event timeline ({{ att.events | length }})</summary>
+            <ul style="margin: 0.35rem 0 0; padding-left: 1.1rem; font-size: 0.8rem; color: var(--text-secondary);">
+              {% for ev in att.events %}
+              <li><strong>{{ ev.event_type }}</strong> &middot; {{ ev.created_at.strftime('%H:%M:%S') }}</li>
+              {% endfor %}
+            </ul>
+          </details>
+          {% endif %}
+        </td>
+        <td data-label="Invoice">
+          <a href="/invoices/{{ inv.id }}"><strong>{{ inv.invoice_number }}</strong></a>
+          <div class="form-hint">{{ inv.customer.name if inv.customer else '' }}</div>
+        </td>
+        <td data-label="Status">
+          <span class="badge badge-{{ 'paid' if att.status == 'captured' else ('overdue' if att.status == 'failed' else ('refunded' if att.status == 'refunded' else 'unpaid')) }}">{{ att.status }}</span>
+          {% if att.error_description %}<div class="form-hint" style="color: var(--danger);">{{ att.error_description }}</div>{% endif %}
+        </td>
+        <td data-label="Amount" class="text-right"><strong>{{ att.amount | inr }}</strong></td>
+        <td data-label="Fee" class="text-right">{{ (att.fee_paise + att.tax_on_fee) | inr }}</td>
+        <td data-label="Net Payout" class="text-right">{{ (att.amount - att.fee_paise - att.tax_on_fee) | inr }}</td>
+        <td data-label="Actions" class="text-right">
+          <a href="/payments/{{ att.id }}/receipt" class="btn btn-secondary btn-sm">Receipt</a>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<div class="empty-state">
+  <h2>No payment attempts yet</h2>
+  <p>Share an invoice payment link or record an offline payment to see history and event timelines here.</p>
+  <a href="/invoices" class="btn">View Invoices</a>
+</div>
+{% endif %}
+{% endblock %}

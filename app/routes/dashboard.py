@@ -237,26 +237,7 @@ def global_search(
     )
 
 
-# --- Shell Placeholder Routes (replaced in Phases 4-7) ---
-
-
-@router.get("/payments", response_class=HTMLResponse)
-def payments_placeholder(request: Request, user: User = Depends(get_current_user)):
-    return render_app_page(
-        request,
-        "placeholder.html",
-        user,
-        active_nav="payments",
-        context={
-            "breadcrumbs": [{"label": "Dashboard", "href": "/dashboard"}, {"label": "Payments"}],
-            "title": "Payments",
-            "subtitle": "Monitor MockPay orders, webhooks, refunds, and settlements.",
-            "empty_title": "Payments & MockPay coming in Phase 4",
-            "empty_body": "View transaction history, gateway fees, and event timelines once payments are wired up.",
-            "cta_label": "Back to Dashboard",
-            "cta_href": "/dashboard",
-        },
-    )
+# --- Shell Placeholder Routes (replaced in Phases 5-7) ---
 
 
 @router.get("/scan", response_class=HTMLResponse)

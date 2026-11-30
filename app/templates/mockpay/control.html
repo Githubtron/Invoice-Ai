@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MockPay Control Panel</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body style="background: var(--bg); padding: 1.25rem;">
+  <main style="max-width: 960px; margin: 0 auto;">
+    <div class="page-header">
+      <div>
+        <h1 class="page-title">MockPay Demo Control Panel</h1>
+        <p class="page-subtitle">Simulate gateway failures, delayed/dropped/duplicate webhooks, and out-of-order events.</p>
+      </div>
+      <a href="/payments" class="btn btn-secondary">Back to Payments</a>
+    </div>
+
+    <div class="grid-2" style="margin-bottom: 1rem; align-items: start;">
+      <section class="card">
+        <h2 class="card-title">Next Payment &amp; Webhook Simulation</h2>
+        <form method="post" action="/mockpay/control" class="form-stack">
+          <div class="form-group">
+            <label for="forced_outcome" class="form-label">Force Next Payment Outcome</label>
+            <select id="forced_outcome" name="forced_outcome" class="form-control">
+              <option value="normal" {% if cfg.forced_outcome == 'normal' %}selected{% endif %}>Normal (use test card/UPI inputs)</option>
+              <option value="always_succeed" {% if cfg.forced_outcome == 'always_succeed' %}selected{% endif %}>Force Success</option>
+              <option value="always_fail" {% if cfg.forced_outcome == 'always_fail' %}selected{% endif %}>Force Failure</option>
+              <option value="timeout" {% if cfg.forced_outcome == 'timeout' %}selected{% endif %}>Force Timeout</option>
+              <option value="pending_then_success" {% if cfg.forced_outcome == 'pending_then_success' %}selected{% endif %}>Pending (2.5s) then Success</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label for="webhook_delay_seconds" class="form-label">Webhook Delay (seconds)</label>
+            <input id="webhook_delay_seconds" name="webhook_delay_seconds" type="number" step="0.5" min="0" max="30" class="form-control" value="{{ cfg.webhook_delay_seconds }}">
+          </div>
+
+          <label style="display: flex; align-items: center; gap: 0.5rem;">
+            <input type="checkbox" name="drop_next_webhook" value="true" {% if cfg.drop_next_webhook %}checked{% endif %}>
+            <span>Drop next webhook (tests reconciliation)</span>
+          </label>
+
+          <label style="display: flex; align-items: center; gap: 0.5rem;">
+            <input type="checkbox" name="duplicate_next_webhook" value="true" {% if cfg.duplicate_next_webhook %}checked{% endif %}>
+            <span>Duplicate next webhook (2x delivery)</span>
+          </label>
+
+          <label style="display: flex; align-items: center; gap: 0.5rem;">
+            <input type="checkbox" name="out_of_order_next" value="true" {% if cfg.out_of_order_next %}checked{% endif %}>
+            <span>Send next webhook events out of order (captured before authorized)</span>
+          </label>
+
+          <button type="submit" class="btn">Save Simulation Flags</button>
+        </form>
+      </section>
+
+      <section class="card">
+        <h2 class="card-title">Recent Gateway Orders</h2>
+        {% if orders %}
+        <div class="table-wrap" style="border: none; box-shadow: none;">
+          <table class="data-table">
+            <thead><tr><th>Order ID</th><th>Amount</th><th>Status</th></tr></thead>
+            <tbody>
+              {% for o in orders %}
+              <tr>
+                <td><code>{{ o.order_id }}</code></td>
+                <td>{{ o.amount | inr }}</td>
+                <td><span class="badge badge-{{ 'paid' if o.status == 'paid' else 'unpaid' }}">{{ o.status }}</span></td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <p class="form-hint">No MockPay orders created yet.</p>
+        {% endif %}
+      </section>
+    </div>
+
+    <section class="card">
+      <h2 class="card-title">Webhook Delivery Log</h2>
+      {% if logs %}
+      <div class="table-wrap" style="border: none; box-shadow: none;">
+        <table class="data-table responsive-table">
+          <thead>
+            <tr>
+              <th>Event</th>
+              <th>Order / Payment</th>
+              <th>Attempts</th>
+              <th>Status</th>
+              <th class="text-right">Replay</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for l in logs %}
+            <tr>
+              <td data-label="Event"><strong>{{ l.event_type }}</strong><div class="form-hint">{{ l.event_id }}</div></td>
+              <td data-label="Order"><code>{{ l.order_id }}</code></td>
+              <td data-label="Attempts">{{ l.attempt_count }}</td>
+              <td data-label="Status">
+                {% if l.delivered %}
+                  <span class="badge badge-paid">Delivered ({{ l.last_status }})</span>
+                {% else %}
+                  <span class="badge badge-overdue">Not Delivered ({{ l.last_status or 'dropped' }})</span>
+                {% endif %}
+              </td>
+              <td data-label="Replay" class="text-right">
+                <form method="post" action="/mockpay/control/replay/{{ l.id }}">
+                  <button type="submit" class="btn btn-secondary btn-sm">Replay</button>
+                </form>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <p class="form-hint">No webhooks recorded yet.</p>
+      {% endif %}
+    </section>
+  </main>
+</body>
+</html>

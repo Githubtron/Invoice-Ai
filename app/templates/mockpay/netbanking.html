@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{ payment.bank_name }} Netbanking — MockPay</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="error-page" style="background: #0f172a;">
+  <main class="error-card" style="text-align: left;">
+    <div style="background: #f59e0b; color: #0f172a; padding: 0.35rem 0.65rem; border-radius: 6px; font-weight: 700; font-size: 0.78rem; margin-bottom: 1rem; text-align: center;">
+      TEST MODE — SIMULATED BANK PORTAL
+    </div>
+
+    <h1 style="margin: 0 0 0.25rem; font-size: 1.25rem;">{{ payment.bank_name }}</h1>
+    <p class="form-hint" style="margin-top: 0;">Approve netbanking debit of <strong>{{ order.amount | inr }}</strong> for {{ order.receipt or order.order_id }}.</p>
+
+    <form method="post" action="/mockpay/checkout/{{ order.order_id }}/bank/{{ payment.payment_id }}" class="form-stack">
+      <div class="form-group">
+        <label for="cust-id" class="form-label">Demo Customer ID</label>
+        <input id="cust-id" type="text" class="form-control" value="DEMO12345" readonly>
+      </div>
+      <div class="action-row">
+        <button type="submit" name="decision" value="approve" class="btn">Approve Payment</button>
+        <button type="submit" name="decision" value="decline" class="btn btn-secondary">Decline</button>
+        <button type="submit" name="decision" value="abandon" class="btn btn-danger btn-sm">Cancel</button>
+      </div>
+    </form>
+  </main>
+</body>
+</html>
