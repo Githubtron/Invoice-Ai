@@ -35,7 +35,7 @@ Copy `.env.example` to `.env`:
 ```powershell
 Copy-Item .env.example .env
 ```
-To enable the optional AI Assistant, set `GROQ_API_KEY` in `.env` (uses `LITELLM_MODEL=groq/llama-3.3-70b-versatile` by default).
+To enable the optional AI Assistant, set `GROQ_API_KEY` in `.env` (uses `LITELLM_MODEL=groq/qwen/qwen3.8-27b` by default).
 
 ### 4. (Optional) Install Tesseract OCR on Windows for Scan Bill
 1. Download the Windows installer from [UB-Mannheim Tesseract](https://github.com/UB-Mannheim/tesseract/wiki).

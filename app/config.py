@@ -21,7 +21,7 @@ class Settings:
     tesseract_cmd: str = os.getenv("TESSERACT_CMD", "")
 
     # Optional AI Assistant
-    litellm_model: str = os.getenv("LITELLM_MODEL", "groq/llama-3.3-70b-versatile")
+    litellm_model: str = os.getenv("LITELLM_MODEL", "groq/qwen/qwen3.8-27b")
     groq_api_key: str = os.getenv("GROQ_API_KEY", "")
 
 
