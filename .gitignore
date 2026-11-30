@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+.pytest_cache/
+
+# Environment & Database
+.env
+*.db
+*.sqlite
+*.sqlite3
+
+# Uploads & ML artifacts
+uploads/
+ml/model.pkl
+playwright-report/
+test-results/
