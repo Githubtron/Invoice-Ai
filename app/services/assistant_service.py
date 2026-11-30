@@ -8,6 +8,7 @@ from typing import AsyncGenerator
 os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
 
 import litellm
+from dotenv import load_dotenv
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
@@ -16,12 +17,18 @@ from app.models import Customer, Invoice, LLMLog, PaymentAttempt, PaymentOrder, 
 from app.utils import format_inr
 
 
+def _refresh_env() -> None:
+    if "PYTEST_CURRENT_TEST" not in os.environ:
+        load_dotenv(override=True)
+
+
+def _get_openrouter_key() -> str:
+    _refresh_env()
+    return os.getenv("OPENROUTER_API_KEY", "").strip()
+
+
 def is_llm_configured() -> bool:
-    return bool(
-        settings.nvidia_nim_api_key.strip()
-        or os.getenv("NVIDIA_NIM_API_KEY", "").strip()
-        or os.getenv("NVIDIA_API_KEY", "").strip()
-    )
+    return bool(_get_openrouter_key())
 
 
 # --- Safe, read-only, strictly user-scoped tool functions (NO raw SQL) ---
@@ -231,25 +238,44 @@ def _log_llm_call(
     db.commit()
 
 
+def _completion_with_retry(**kwargs):
+    """Retry transient timeouts/errors without relying on LiteLLM's optional tenacity dependency."""
+    last_exc: Exception | None = None
+    for _ in range(2):
+        try:
+            return litellm.completion(timeout=25, num_retries=0, **kwargs)
+        except Exception as exc:
+            last_exc = exc
+    assert last_exc is not None
+    raise last_exc
+
+
 def run_assistant_query(db: Session, user: User, prompt: str) -> tuple[str, bool]:
     """Return (markdown_response, cache_hit) using exact-match cache and LiteLLM tool calling."""
     clean_prompt = prompt.strip()
     if not clean_prompt:
         return "Please type a question about your invoices or customers.", False
 
-    # Exact-match cache check scoped to user
+    # Exact-match cache check scoped to user (never return cached error or unconfigured notices)
     cached = db.scalar(
         select(LLMLog)
-        .where(LLMLog.user_id == user.id, LLMLog.prompt == clean_prompt, LLMLog.cache_hit.is_(False))
+        .where(
+            LLMLog.user_id == user.id,
+            LLMLog.prompt == clean_prompt,
+            LLMLog.cache_hit.is_(False),
+            LLMLog.model != "none",
+            ~LLMLog.model.like("%:error"),
+        )
         .order_by(LLMLog.id.desc())
     )
     if cached:
         _log_llm_call(db, user.id, clean_prompt, cached.response, cached.model, tokens_used=0, cache_hit=True)
         return cached.response, True
 
-    if not is_llm_configured():
+    api_key = _get_openrouter_key()
+    if not api_key:
         msg = (
-            "No AI API key is configured in `.env` (`NVIDIA_NIM_API_KEY`). "
+            "No AI API key is configured in `.env` (`OPENROUTER_API_KEY`). "
             "Add your key to enable live AI responses. Meanwhile, you can view "
             "[Overdue Invoices](/invoices?status=overdue), [All Open Dues](/invoices?status=unpaid_all), "
             "or your [Dashboard](/dashboard)."
@@ -257,11 +283,8 @@ def run_assistant_query(db: Session, user: User, prompt: str) -> tuple[str, bool
         _log_llm_call(db, user.id, clean_prompt, msg, "none", tokens_used=0, cache_hit=False)
         return msg, False
 
-    api_key = settings.nvidia_nim_api_key.strip() or os.getenv("NVIDIA_API_KEY", "").strip()
-    if api_key and not os.getenv("NVIDIA_NIM_API_KEY"):
-        os.environ["NVIDIA_NIM_API_KEY"] = api_key
-    if settings.nvidia_nim_api_base and not os.getenv("NVIDIA_NIM_API_BASE"):
-        os.environ["NVIDIA_NIM_API_BASE"] = settings.nvidia_nim_api_base
+    if not os.getenv("OPENROUTER_API_KEY"):
+        os.environ["OPENROUTER_API_KEY"] = api_key
 
     messages = [
         {
@@ -277,16 +300,14 @@ def run_assistant_query(db: Session, user: User, prompt: str) -> tuple[str, bool
     ]
 
     total_tokens = 0
-    model_name = settings.litellm_model
+    model_name = (os.getenv("LITELLM_MODEL") or settings.litellm_model).strip()
     try:
         # Up to 2 tool-calling rounds
         for _ in range(2):
-            resp = litellm.completion(
+            resp = _completion_with_retry(
                 model=model_name,
                 messages=messages,
                 tools=TOOL_SCHEMAS,
-                timeout=15,
-                num_retries=2,
             )
             usage = getattr(resp, "usage", None)
             if usage and getattr(usage, "total_tokens", None):
@@ -315,13 +336,18 @@ def run_assistant_query(db: Session, user: User, prompt: str) -> tuple[str, bool
                     }
                 )
 
-        final_resp = litellm.completion(model=model_name, messages=messages, timeout=15, num_retries=2)
+        final_resp = _completion_with_retry(model=model_name, messages=messages)
         text = (final_resp.choices[0].message.content or "").strip() or "Done."
         _log_llm_call(db, user.id, clean_prompt, text, model_name, tokens_used=total_tokens, cache_hit=False)
         return text, False
     except Exception as exc:
-        err_msg = f"The AI assistant timed out or could not reach the provider ({type(exc).__name__}). Please try again or check your API key."
-        _log_llm_call(db, user.id, clean_prompt, err_msg, model_name, tokens_used=total_tokens, cache_hit=False)
+        status = getattr(exc, "status_code", "")
+        code_suffix = f" {status}" if status else ""
+        err_msg = (
+            f"The AI assistant could not complete the request ({type(exc).__name__}{code_suffix}). "
+            "Please check LITELLM_MODEL and OPENROUTER_API_KEY in .env and try again."
+        )
+        _log_llm_call(db, user.id, clean_prompt, err_msg, f"{model_name}:error", tokens_used=total_tokens, cache_hit=False)
         return err_msg, False
 
 
