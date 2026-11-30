@@ -1,7 +1,9 @@
+from urllib.parse import quote
+
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.auth import (
     add_flash,
@@ -12,6 +14,7 @@ from app.auth import (
 )
 from app.database import get_db
 from app.models import Customer, Invoice, Item, User
+from app.services.invoice_service import get_dashboard_metrics
 from seed import seed_for_user
 
 router = APIRouter(tags=["app"])
@@ -45,12 +48,12 @@ def dashboard_page(
     db: Session = Depends(get_db),
 ):
     customer_count = db.scalar(select(func.count(Customer.id)).where(Customer.user_id == user.id)) or 0
-    invoice_count = db.scalar(select(func.count(Invoice.id)).where(Invoice.user_id == user.id)) or 0
     item_count = db.scalar(select(func.count(Item.id)).where(Item.user_id == user.id)) or 0
+    metrics = get_dashboard_metrics(db, user)
 
     has_business = bool(user.business_name and user.business_name.strip())
     has_customer = customer_count > 0
-    has_invoice = invoice_count > 0
+    has_invoice = metrics["invoice_count"] > 0
     has_scan = bool(user.onboarding_done)
 
     checklist = [
@@ -63,7 +66,7 @@ def dashboard_page(
         {
             "title": "Add your first customer",
             "done": has_customer,
-            "href": "/customers",
+            "href": "/customers/new",
             "cta": "View customers" if has_customer else "Add customer",
         },
         {
@@ -81,6 +84,23 @@ def dashboard_page(
     ]
 
     completed_steps = sum(1 for step in checklist if step["done"])
+    base_url = str(request.base_url).rstrip("/")
+
+    who_owes_rows = []
+    for inv in metrics["who_owes_me"]:
+        pay_url = f"{base_url}/pay/{inv.share_token}" if inv.share_token else f"{base_url}/invoices/{inv.id}"
+        wa_text = (
+            f"Hello {inv.customer.name}, reminder for invoice {inv.invoice_number} "
+            f"(Balance due: ₹{inv.balance_due_paise / 100:,.2f}). Pay here: {pay_url}"
+        )
+        who_owes_rows.append(
+            {
+                "invoice": inv,
+                "pay_url": pay_url,
+                "wa_link": f"https://wa.me/?text={quote(wa_text)}",
+            }
+        )
+
     return render_app_page(
         request,
         "dashboard.html",
@@ -92,8 +112,9 @@ def dashboard_page(
             "completed_steps": completed_steps,
             "total_steps": len(checklist),
             "customer_count": customer_count,
-            "invoice_count": invoice_count,
             "item_count": item_count,
+            "metrics": metrics,
+            "who_owes_rows": who_owes_rows,
         },
     )
 
@@ -180,6 +201,7 @@ def global_search(
     invoices = db.scalars(
         select(Invoice)
         .where(Invoice.user_id == user.id)
+        .options(selectinload(Invoice.customer), selectinload(Invoice.items))
         .order_by(Invoice.created_at.desc())
         .limit(100)
     ).all()
@@ -215,87 +237,7 @@ def global_search(
     )
 
 
-# --- Shell Placeholder Routes (replaced in Phases 2-7) ---
-
-
-@router.get("/invoices", response_class=HTMLResponse)
-def invoices_placeholder(request: Request, user: User = Depends(get_current_user)):
-    return render_app_page(
-        request,
-        "placeholder.html",
-        user,
-        active_nav="invoices",
-        context={
-            "breadcrumbs": [{"label": "Dashboard", "href": "/dashboard"}, {"label": "Invoices"}],
-            "title": "Invoices",
-            "subtitle": "Track bills, statuses, and payments in one place.",
-            "empty_title": "Invoice workspace ready for Phase 2",
-            "empty_body": "Full invoice list, filters, bulk actions, and fast creation will be enabled in the next phase.",
-            "cta_label": "New Invoice",
-            "cta_href": "/invoices/new",
-        },
-    )
-
-
-@router.get("/invoices/new", response_class=HTMLResponse)
-def new_invoice_placeholder(request: Request, user: User = Depends(get_current_user)):
-    return render_app_page(
-        request,
-        "placeholder.html",
-        user,
-        active_nav="invoices",
-        context={
-            "breadcrumbs": [
-                {"label": "Dashboard", "href": "/dashboard"},
-                {"label": "Invoices", "href": "/invoices"},
-                {"label": "New Invoice"},
-            ],
-            "title": "New Invoice",
-            "subtitle": "Create an invoice in under 30 seconds.",
-            "empty_title": "Invoice builder coming in Phase 2",
-            "empty_body": "Fast customer autocomplete, item catalogue lookup, and live totals will live here.",
-            "cta_label": "Back to Dashboard",
-            "cta_href": "/dashboard",
-        },
-    )
-
-
-@router.get("/customers", response_class=HTMLResponse)
-def customers_placeholder(request: Request, user: User = Depends(get_current_user)):
-    return render_app_page(
-        request,
-        "placeholder.html",
-        user,
-        active_nav="customers",
-        context={
-            "breadcrumbs": [{"label": "Dashboard", "href": "/dashboard"}, {"label": "Customers"}],
-            "title": "Customers",
-            "subtitle": "Manage your buyers, GST numbers, and outstanding balances.",
-            "empty_title": "Customer directory coming in Phase 2",
-            "empty_body": "Add, search, edit, and view per-customer billing history here.",
-            "cta_label": "Back to Dashboard",
-            "cta_href": "/dashboard",
-        },
-    )
-
-
-@router.get("/items", response_class=HTMLResponse)
-def items_placeholder(request: Request, user: User = Depends(get_current_user)):
-    return render_app_page(
-        request,
-        "placeholder.html",
-        user,
-        active_nav="items",
-        context={
-            "breadcrumbs": [{"label": "Dashboard", "href": "/dashboard"}, {"label": "Catalogue"}],
-            "title": "Items Catalogue",
-            "subtitle": "Save common products & services with default prices and GST rates.",
-            "empty_title": "Items catalogue coming in Phase 2",
-            "empty_body": "Quick-add products and services so billing takes seconds.",
-            "cta_label": "Back to Dashboard",
-            "cta_href": "/dashboard",
-        },
-    )
+# --- Shell Placeholder Routes (replaced in Phases 4-7) ---
 
 
 @router.get("/payments", response_class=HTMLResponse)

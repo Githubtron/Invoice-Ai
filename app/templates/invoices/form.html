@@ -1,0 +1,425 @@
+{% extends "base.html" %}
+{% block title %}{% if invoice %}Edit {{ invoice.invoice_number }}{% else %}New Invoice{% endif %} — InvoiceAI{% endblock %}
+
+{% block page_header %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">{% if invoice %}Edit Invoice {{ invoice.invoice_number }}{% else %}New Invoice{% endif %}</h1>
+    <p class="page-subtitle">Select a customer, add items from your catalogue, and review live totals.</p>
+  </div>
+  <a href="{% if invoice %}/invoices/{{ invoice.id }}{% else %}/invoices{% endif %}" class="btn btn-secondary">Cancel</a>
+</div>
+{% endblock %}
+
+{% block content %}
+<script id="customers-data" type="application/json">{{ customers_json | safe }}</script>
+<script id="catalogue-data" type="application/json">{{ catalogue_json | safe }}</script>
+<script id="lines-data" type="application/json">{{ lines_json | safe }}</script>
+
+<div
+  x-data="invoiceBuilder()"
+  x-init="init()"
+>
+  {% if error %}
+    <div class="alert alert-error" role="alert">{{ error }}</div>
+  {% endif %}
+
+  <!-- Inline Quick Add Customer Modal -->
+  <div x-show="newCustOpen" x-cloak class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="quick-cust-title">
+    <div class="modal-card" @click.away="newCustOpen = false">
+      <h2 id="quick-cust-title" class="card-title">Quick Add Customer</h2>
+      <div x-show="newCustError" class="alert alert-error" x-text="newCustError"></div>
+      <div class="form-stack">
+        <div class="form-group">
+          <label for="qc-name" class="form-label">Customer Name *</label>
+          <input id="qc-name" type="text" class="form-control" x-model="newCust.name" placeholder="e.g., Verma Electronics">
+        </div>
+        <div class="form-group">
+          <label for="qc-phone" class="form-label">Phone / WhatsApp</label>
+          <input id="qc-phone" type="text" class="form-control" x-model="newCust.phone" placeholder="9811001122">
+        </div>
+        <div class="form-group">
+          <label for="qc-email" class="form-label">Email</label>
+          <input id="qc-email" type="email" class="form-control" x-model="newCust.email" placeholder="accounts@example.com">
+        </div>
+        <div class="form-group">
+          <label for="qc-gst" class="form-label">GSTIN (optional)</label>
+          <input id="qc-gst" type="text" class="form-control" x-model="newCust.gst_number" placeholder="27AABCV1234F1Z5">
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-secondary" @click="newCustOpen = false">Cancel</button>
+        <button type="button" class="btn" @click="saveQuickCustomer()" :disabled="savingCust">
+          <span x-text="savingCust ? 'Saving...' : 'Add & Select'"></span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <form
+    method="post"
+    action="{% if invoice %}/invoices/{{ invoice.id }}/edit{% else %}/invoices{% endif %}"
+    class="card form-stack"
+    @input="scheduleAutosave()"
+  >
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="draft_id" :value="draftId">
+    <input type="hidden" name="customer_id" :value="customerId">
+
+    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem;">
+      <strong style="font-size: 0.95rem;">Invoice Details</strong>
+      <span class="form-hint" x-text="autosaveStatus"></span>
+    </div>
+
+    <div class="grid-2">
+      <!-- Customer Autocomplete -->
+      <div class="form-group" style="position: relative;" @click.away="custDropdownOpen = false">
+        <div style="display: flex; justify-content: space-between; align-items: center;">
+          <label for="customer-search" class="form-label">Customer *</label>
+          <button type="button" class="btn btn-secondary btn-sm" style="min-height: 30px; padding: 0.2rem 0.6rem; font-size: 0.8rem;" @click="newCustOpen = true">+ New customer</button>
+        </div>
+        <input
+          id="customer-search"
+          type="text"
+          class="form-control"
+          x-model="customerQuery"
+          @focus="custDropdownOpen = true"
+          @input="custDropdownOpen = true; customerId = ''"
+          placeholder="Type customer name..."
+          autocomplete="off"
+          required
+        >
+        <div x-show="custDropdownOpen" x-cloak class="autocomplete-list">
+          <template x-for="c in filteredCustomers()" :key="c.id">
+            <button type="button" class="autocomplete-item" @click="selectCustomer(c)">
+              <strong x-text="c.name"></strong>
+              <span class="form-hint" x-show="c.phone" x-text="' · ' + c.phone"></span>
+            </button>
+          </template>
+          <button type="button" class="autocomplete-item" style="color: var(--primary); font-weight: 600;" @click="custDropdownOpen = false; newCustOpen = true">
+            + Add "<span x-text="customerQuery || 'new customer'"></span>"
+          </button>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label for="invoice_number" class="form-label">Invoice Number</label>
+        <input id="invoice_number" name="invoice_number" type="text" class="form-control" x-model="invoiceNumber" required>
+      </div>
+    </div>
+
+    <div class="grid-3">
+      <div class="form-group">
+        <label for="issue_date" class="form-label">Issue Date</label>
+        <input id="issue_date" name="issue_date" type="date" class="form-control" x-model="issueDate" required>
+      </div>
+      <div class="form-group">
+        <label for="due_date" class="form-label">Due Date</label>
+        <input id="due_date" name="due_date" type="date" class="form-control" x-model="dueDate" required>
+      </div>
+      <div class="form-group">
+        <label for="discount_rupees" class="form-label">Discount (₹)</label>
+        <input id="discount_rupees" name="discount_rupees" type="number" step="0.01" min="0" class="form-control" x-model="discountRupees">
+      </div>
+    </div>
+
+    <!-- Line Items -->
+    <div>
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.6rem;">
+        <label class="form-label" style="margin: 0;">Line Items *</label>
+        <button type="button" class="btn btn-secondary btn-sm" @click="addLine()">+ Add Item</button>
+      </div>
+
+      <template x-for="(line, idx) in lines" :key="idx">
+        <div class="line-item-row">
+          <div class="form-group" style="position: relative;" @click.away="line.open = false">
+            <label class="form-label" :for="'desc-' + idx">Item / Description</label>
+            <input
+              :id="'desc-' + idx"
+              name="item_description"
+              type="text"
+              class="form-control"
+              x-model="line.description"
+              @focus="line.open = true"
+              @input="line.open = true"
+              placeholder="Type or pick from catalogue..."
+              autocomplete="off"
+              required
+            >
+            <input type="hidden" name="item_category" :value="line.category || ''">
+            <div x-show="line.open && filteredCatalogue(line.description).length > 0" x-cloak class="autocomplete-list">
+              <template x-for="catItem in filteredCatalogue(line.description)" :key="catItem.id">
+                <button type="button" class="autocomplete-item" @click="applyCatalogueItem(idx, catItem)">
+                  <strong x-text="catItem.name"></strong>
+                  <span class="form-hint" x-text="' — ₹' + catItem.price_rupees + ' (' + catItem.tax_rate + '% GST)'"></span>
+                </button>
+              </template>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" :for="'qty-' + idx">Qty</label>
+            <input :id="'qty-' + idx" name="item_quantity" type="number" step="0.01" min="0.01" class="form-control" x-model="line.quantity" required>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" :for="'price-' + idx">Rate (₹)</label>
+            <input :id="'price-' + idx" name="item_price" type="number" step="0.01" min="0" class="form-control" x-model="line.unit_price" placeholder="0.00" required>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" :for="'tax-' + idx">GST %</label>
+            <input
+              :id="'tax-' + idx"
+              name="item_tax"
+              type="number"
+              step="0.5"
+              min="0"
+              max="100"
+              class="form-control"
+              x-model="line.tax_rate"
+              @change="lastTaxRate = Number(line.tax_rate) || 0"
+            >
+          </div>
+
+          <div class="form-group">
+            <span class="form-label">Line Total</span>
+            <div style="min-height: 44px; display: flex; align-items: center; font-weight: 700;" x-text="formatInr(lineTotalPaise(line))"></div>
+          </div>
+
+          <div>
+            <button type="button" class="btn btn-secondary btn-sm" @click="removeLine(idx)" x-show="lines.length > 1" aria-label="Remove line">&times;</button>
+          </div>
+        </div>
+      </template>
+    </div>
+
+    <div class="grid-2" style="align-items: start;">
+      <div class="form-group">
+        <label for="notes" class="form-label">Notes / Payment Terms</label>
+        <textarea id="notes" name="notes" class="form-control" x-model="notes"></textarea>
+      </div>
+
+      <div class="totals-box">
+        <div class="totals-row">
+          <span>Subtotal</span>
+          <strong x-text="formatInr(subtotalPaise())"></strong>
+        </div>
+        <div class="totals-row">
+          <span>GST Total</span>
+          <strong x-text="formatInr(taxPaise())"></strong>
+        </div>
+        <div class="totals-row">
+          <span>Discount</span>
+          <strong x-text="'-' + formatInr(discountPaise())"></strong>
+        </div>
+        <div class="totals-row totals-grand">
+          <span>Grand Total</span>
+          <span x-text="formatInr(grandTotalPaise())"></span>
+        </div>
+      </div>
+    </div>
+
+    <div class="action-row" style="justify-content: flex-end;">
+      <button type="submit" name="action" value="draft" class="btn btn-secondary">Save as Draft</button>
+      <button type="submit" name="action" value="publish" class="btn">Save &amp; Finalize Invoice</button>
+    </div>
+  </form>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function invoiceBuilder() {
+  return {
+    customers: JSON.parse(document.getElementById("customers-data").textContent || "[]"),
+    catalogue: JSON.parse(document.getElementById("catalogue-data").textContent || "[]"),
+    lines: JSON.parse(document.getElementById("lines-data").textContent || "[]").map(l => ({ ...l, open: false })),
+    customerId: "{{ selected_customer_id }}",
+    customerQuery: "",
+    custDropdownOpen: false,
+    invoiceNumber: "{{ invoice_number }}",
+    issueDate: "{{ issue_date }}",
+    dueDate: "{{ due_date }}",
+    discountRupees: "{{ discount_rupees }}",
+    notes: {{ notes | tojson }},
+    lastTaxRate: {{ default_tax_rate }},
+    draftId: "{{ invoice.id if invoice else '' }}",
+    isDraftMode: {{ 'true' if (not invoice or invoice.is_draft) else 'false' }},
+    autosaveStatus: "",
+    autosaveTimer: null,
+    newCustOpen: false,
+    newCustError: "",
+    savingCust: false,
+    newCust: { name: "", phone: "", email: "", gst_number: "" },
+
+    init() {
+      if (this.customerId) {
+        const found = this.customers.find(c => String(c.id) === String(this.customerId));
+        if (found) this.customerQuery = found.name;
+      }
+      if (this.lines.length === 0) {
+        this.addLine();
+      }
+    },
+
+    filteredCustomers() {
+      const q = (this.customerQuery || "").toLowerCase().trim();
+      if (!q) return this.customers.slice(0, 8);
+      return this.customers.filter(c =>
+        c.name.toLowerCase().includes(q) || (c.phone && c.phone.includes(q))
+      ).slice(0, 8);
+    },
+
+    selectCustomer(c) {
+      this.customerId = c.id;
+      this.customerQuery = c.name;
+      this.custDropdownOpen = false;
+      this.scheduleAutosave();
+    },
+
+    filteredCatalogue(query) {
+      const q = (query || "").toLowerCase().trim();
+      if (!q) return this.catalogue.slice(0, 6);
+      return this.catalogue.filter(it => it.name.toLowerCase().includes(q)).slice(0, 6);
+    },
+
+    applyCatalogueItem(idx, item) {
+      this.lines[idx].description = item.name;
+      this.lines[idx].unit_price = item.price_rupees;
+      this.lines[idx].tax_rate = item.tax_rate;
+      this.lines[idx].open = false;
+      this.lastTaxRate = Number(item.tax_rate) || 0;
+      this.scheduleAutosave();
+    },
+
+    addLine() {
+      this.lines.push({
+        description: "",
+        quantity: 1,
+        unit_price: "",
+        tax_rate: this.lastTaxRate,
+        category: "",
+        open: false
+      });
+    },
+
+    removeLine(idx) {
+      if (this.lines.length > 1) {
+        this.lines.splice(idx, 1);
+        this.scheduleAutosave();
+      }
+    },
+
+    toPaise(val) {
+      const n = parseFloat(val);
+      return Number.isFinite(n) && n > 0 ? Math.round(n * 100) : 0;
+    },
+
+    lineAmountPaise(line) {
+      const qty = parseFloat(line.quantity) || 0;
+      const rate = this.toPaise(line.unit_price);
+      return Math.max(0, Math.round(qty * rate));
+    },
+
+    lineTaxPaise(line) {
+      const amt = this.lineAmountPaise(line);
+      const tax = parseFloat(line.tax_rate) || 0;
+      return Math.max(0, Math.round(amt * tax / 100));
+    },
+
+    lineTotalPaise(line) {
+      return this.lineAmountPaise(line) + this.lineTaxPaise(line);
+    },
+
+    subtotalPaise() {
+      return this.lines.reduce((s, l) => s + this.lineAmountPaise(l), 0);
+    },
+
+    taxPaise() {
+      return this.lines.reduce((s, l) => s + this.lineTaxPaise(l), 0);
+    },
+
+    discountPaise() {
+      return this.toPaise(this.discountRupees);
+    },
+
+    grandTotalPaise() {
+      return Math.max(0, this.subtotalPaise() + this.taxPaise() - this.discountPaise());
+    },
+
+    formatInr(paise) {
+      const val = (paise || 0) / 100;
+      return "₹" + val.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    },
+
+    async saveQuickCustomer() {
+      this.newCustError = "";
+      if (!this.newCust.name.trim()) {
+        this.newCustError = "Please enter the customer's name.";
+        return;
+      }
+      this.savingCust = true;
+      try {
+        const csrf = document.querySelector('meta[name="csrf-token"]').getAttribute("content");
+        const fd = new FormData();
+        fd.append("name", this.newCust.name);
+        fd.append("phone", this.newCust.phone);
+        fd.append("email", this.newCust.email);
+        fd.append("gst_number", this.newCust.gst_number);
+        const resp = await fetch("/customers/quick-create", {
+          method: "POST",
+          headers: { "X-CSRF-Token": csrf },
+          body: fd
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          this.newCustError = data.error || "Could not create customer.";
+          return;
+        }
+        this.customers.push(data);
+        this.selectCustomer(data);
+        this.newCust = { name: "", phone: "", email: "", gst_number: "" };
+        this.newCustOpen = false;
+        window.dispatchEvent(new CustomEvent("toast", { detail: { type: "success", message: "Customer added!" } }));
+      } catch (e) {
+        this.newCustError = "Network error while saving customer.";
+      } finally {
+        this.savingCust = false;
+      }
+    },
+
+    scheduleAutosave() {
+      if (!this.isDraftMode) return;
+      clearTimeout(this.autosaveTimer);
+      this.autosaveTimer = setTimeout(() => this.runAutosave(), 1200);
+    },
+
+    async runAutosave() {
+      if (!this.customerId) return;
+      const hasDesc = this.lines.some(l => l.description && l.description.trim().length > 0);
+      if (!hasDesc) return;
+
+      const form = document.querySelector("form[action*='/invoices']");
+      if (!form) return;
+      const csrf = document.querySelector('meta[name="csrf-token"]').getAttribute("content");
+      const fd = new FormData(form);
+      try {
+        const resp = await fetch("/invoices/autosave", {
+          method: "POST",
+          headers: { "X-CSRF-Token": csrf },
+          body: fd
+        });
+        const data = await resp.json();
+        if (data.saved) {
+          this.draftId = String(data.draft_id);
+          this.autosaveStatus = "Draft autosaved at " + data.saved_at;
+        }
+      } catch (_e) {
+        // Ignore silent background autosave failures
+      }
+    }
+  };
+}
+</script>
+{% endblock %}

@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}Customers — InvoiceAI{% endblock %}
+
+{% block page_header %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Customers</h1>
+    <p class="page-subtitle">Manage buyers, GST numbers, and outstanding dues.</p>
+  </div>
+  <a href="/customers/new" class="btn">+ Add Customer</a>
+</div>
+{% endblock %}
+
+{% block content %}
+<form method="get" action="/customers" class="filter-bar">
+  <div class="filter-field">
+    <label for="cust-search" class="form-label">Search customers</label>
+    <input id="cust-search" name="q" type="search" class="form-control" value="{{ q }}" placeholder="Name, phone, or email...">
+  </div>
+  <button type="submit" class="btn btn-secondary">Search</button>
+  {% if q %}
+    <a href="/customers" class="btn btn-secondary">Clear</a>
+  {% endif %}
+</form>
+
+{% if rows %}
+<div class="table-wrap">
+  <table class="data-table responsive-table">
+    <thead>
+      <tr>
+        <th>Customer</th>
+        <th>Phone / Email</th>
+        <th>Invoices</th>
+        <th class="text-right">Total Billed</th>
+        <th class="text-right">Outstanding</th>
+        <th class="text-right">Actions</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      {% set c = row.customer %}
+      <tr>
+        <td data-label="Customer">
+          <a href="/customers/{{ c.id }}"><strong>{{ c.name }}</strong></a>
+          {% if c.gst_number %}<div class="form-hint">GST: {{ c.gst_number }}</div>{% endif %}
+        </td>
+        <td data-label="Contact">
+          <div>{{ c.phone or '-' }}</div>
+          {% if c.email %}<div class="form-hint">{{ c.email }}</div>{% endif %}
+        </td>
+        <td data-label="Invoices">{{ row.invoice_count }}</td>
+        <td data-label="Billed" class="text-right">{{ row.billed_paise | inr }}</td>
+        <td data-label="Outstanding" class="text-right">
+          <strong style="color: {% if row.outstanding_paise > 0 %}var(--danger){% else %}var(--success){% endif %};">
+            {{ row.outstanding_paise | inr }}
+          </strong>
+        </td>
+        <td data-label="Actions" class="text-right">
+          <div class="action-row" style="justify-content: flex-end;">
+            <a href="/invoices/new?customer_id={{ c.id }}" class="btn btn-sm">+ Bill</a>
+            <a href="/customers/{{ c.id }}" class="btn btn-secondary btn-sm">View</a>
+          </div>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<div class="empty-state">
+  <h2>No customers yet</h2>
+  <p>Add your first customer so you can create invoices in seconds.</p>
+  <a href="/customers/new" class="btn">+ Add Customer</a>
+</div>
+{% endif %}
+{% endblock %}

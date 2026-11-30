@@ -1,0 +1,167 @@
+{% extends "base.html" %}
+{% block title %}Invoices — InvoiceAI{% endblock %}
+
+{% block page_header %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Invoices</h1>
+    <p class="page-subtitle">{{ total_count }} invoice{{ '' if total_count == 1 else 's' }} found</p>
+  </div>
+  <a href="/invoices/new" class="btn">+ New Invoice</a>
+</div>
+{% endblock %}
+
+{% block content %}
+<form method="get" action="/invoices" class="filter-bar">
+  <div class="filter-field">
+    <label for="f-q" class="form-label">Search</label>
+    <input id="f-q" name="q" type="search" class="form-control" value="{{ filters.q }}" placeholder="Invoice # or customer">
+  </div>
+
+  <div class="filter-field">
+    <label for="f-status" class="form-label">Status</label>
+    <select id="f-status" name="status" class="form-control">
+      <option value="">All statuses</option>
+      <option value="unpaid_all" {% if filters.status == 'unpaid_all' %}selected{% endif %}>All Open (Unpaid / Overdue)</option>
+      <option value="draft" {% if filters.status == 'draft' %}selected{% endif %}>Draft</option>
+      <option value="unpaid" {% if filters.status == 'unpaid' %}selected{% endif %}>Unpaid</option>
+      <option value="partially_paid" {% if filters.status == 'partially_paid' %}selected{% endif %}>Partially Paid</option>
+      <option value="overdue" {% if filters.status == 'overdue' %}selected{% endif %}>Overdue</option>
+      <option value="paid" {% if filters.status == 'paid' %}selected{% endif %}>Paid</option>
+      <option value="refunded" {% if filters.status == 'refunded' %}selected{% endif %}>Refunded</option>
+    </select>
+  </div>
+
+  <div class="filter-field">
+    <label for="f-customer" class="form-label">Customer</label>
+    <select id="f-customer" name="customer_id" class="form-control">
+      <option value="">All customers</option>
+      {% for c in customers %}
+      <option value="{{ c.id }}" {% if filters.customer_id == (c.id | string) %}selected{% endif %}>{{ c.name }}</option>
+      {% endfor %}
+    </select>
+  </div>
+
+  <div class="filter-field">
+    <label for="f-from" class="form-label">From</label>
+    <input id="f-from" name="date_from" type="date" class="form-control" value="{{ filters.date_from }}">
+  </div>
+
+  <div class="filter-field">
+    <label for="f-to" class="form-label">To</label>
+    <input id="f-to" name="date_to" type="date" class="form-control" value="{{ filters.date_to }}">
+  </div>
+
+  <div class="filter-field">
+    <label for="f-sort" class="form-label">Sort</label>
+    <select id="f-sort" name="sort" class="form-control">
+      <option value="newest" {% if filters.sort == 'newest' %}selected{% endif %}>Newest first</option>
+      <option value="oldest" {% if filters.sort == 'oldest' %}selected{% endif %}>Oldest first</option>
+      <option value="due_soon" {% if filters.sort == 'due_soon' %}selected{% endif %}>Due date soonest</option>
+      <option value="amount_high" {% if filters.sort == 'amount_high' %}selected{% endif %}>Amount: High to Low</option>
+      <option value="amount_low" {% if filters.sort == 'amount_low' %}selected{% endif %}>Amount: Low to High</option>
+    </select>
+  </div>
+
+  <div class="action-row">
+    <button type="submit" class="btn">Apply</button>
+    {% if current_qs %}
+      <a href="/invoices" class="btn btn-secondary">Reset</a>
+    {% endif %}
+  </div>
+</form>
+
+{% if invoices %}
+<div x-data="{ selected: [] }">
+  <form id="bulk-form" method="post" action="/invoices/bulk">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+    <div x-show="selected.length > 0" x-cloak class="bulk-bar">
+      <span><strong x-text="selected.length"></strong> selected</span>
+      <div class="action-row">
+        <button type="submit" name="action" value="publish" class="btn btn-secondary btn-sm">Finalize Drafts</button>
+        <button type="submit" name="action" value="mark_paid" class="btn btn-sm">Mark Paid</button>
+        <button type="submit" name="action" value="delete_drafts" class="btn btn-danger btn-sm">Delete Drafts</button>
+      </div>
+    </div>
+
+    <div class="table-wrap">
+      <table class="data-table responsive-table">
+        <thead>
+          <tr>
+            <th style="width: 36px;">
+              <input
+                type="checkbox"
+                aria-label="Select all invoices on page"
+                @change="selected = $event.target.checked ? [{% for inv in invoices %}'{{ inv.id }}'{{ ',' if not loop.last }}{% endfor %}] : []"
+              >
+            </th>
+            <th>Invoice #</th>
+            <th>Customer</th>
+            <th>Issue / Due</th>
+            <th>Status</th>
+            <th class="text-right">Total</th>
+            <th class="text-right">Balance</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for inv in invoices %}
+          <tr>
+            <td data-label="Select">
+              <input type="checkbox" name="invoice_ids" value="{{ inv.id }}" x-model="selected" aria-label="Select {{ inv.invoice_number }}">
+            </td>
+            <td data-label="Invoice #">
+              <a href="/invoices/{{ inv.id }}"><strong>{{ inv.invoice_number }}</strong></a>
+            </td>
+            <td data-label="Customer">
+              {% if inv.customer %}
+                <a href="/customers/{{ inv.customer.id }}">{{ inv.customer.name }}</a>
+              {% endif %}
+            </td>
+            <td data-label="Dates">
+              <div>{{ inv.issue_date.strftime('%d %b %Y') }}</div>
+              <div class="form-hint">Due {{ inv.due_date.strftime('%d %b') }}</div>
+            </td>
+            <td data-label="Status">
+              <span class="badge badge-{{ inv.status }}">{{ inv.status | replace('_', ' ') }}</span>
+            </td>
+            <td data-label="Total" class="text-right">{{ inv.total_paise | inr }}</td>
+            <td data-label="Balance" class="text-right">
+              <strong>{{ inv.balance_due_paise | inr }}</strong>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </form>
+</div>
+
+{% if total_pages > 1 %}
+<nav class="pagination" aria-label="Pagination">
+  <span class="form-hint">Page {{ page }} of {{ total_pages }}</span>
+  <div class="action-row">
+    {% set prefix = ('?' + base_qs_no_page + '&') if base_qs_no_page else '?' %}
+    {% if page > 1 %}
+      <a href="/invoices{{ prefix }}page={{ page - 1 }}" class="btn btn-secondary btn-sm">Previous</a>
+    {% endif %}
+    {% if page < total_pages %}
+      <a href="/invoices{{ prefix }}page={{ page + 1 }}" class="btn btn-secondary btn-sm">Next</a>
+    {% endif %}
+  </div>
+</nav>
+{% endif %}
+
+{% else %}
+<div class="empty-state">
+  <h2>No matching invoices</h2>
+  <p>Try clearing your filters or create a brand new invoice in seconds.</p>
+  <div class="action-row" style="justify-content: center;">
+    <a href="/invoices/new" class="btn">+ New Invoice</a>
+    {% if current_qs %}
+      <a href="/invoices" class="btn btn-secondary">Clear Filters</a>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
+{% endblock %}

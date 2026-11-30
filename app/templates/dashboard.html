@@ -5,62 +5,131 @@
 <div class="page-header">
   <div>
     <h1 class="page-title">Dashboard</h1>
-    <p class="page-subtitle">Welcome, {{ user.name }}{% if user.business_name %} ({{ user.business_name }}){% endif %}</p>
+    <p class="page-subtitle">Welcome, {{ user.name }}{% if user.business_name %} &middot; {{ user.business_name }}{% endif %}</p>
   </div>
   <a href="/invoices/new" class="btn">+ New Invoice</a>
 </div>
 {% endblock %}
 
 {% block content %}
+<!-- KPI Cards (every card is clickable) -->
+<div class="kpi-grid">
+  <a href="/invoices?status=unpaid_all" class="kpi-card">
+    <div class="kpi-label">Money Owed to You</div>
+    <div class="kpi-value">{{ metrics.owed_paise | inr }}</div>
+    <div class="kpi-sub">Click to view unpaid &amp; overdue</div>
+  </a>
+
+  <a href="/invoices?status=paid" class="kpi-card">
+    <div class="kpi-label">Paid This Month</div>
+    <div class="kpi-value" style="color: var(--success);">{{ metrics.paid_this_month_paise | inr }}</div>
+    <div class="kpi-sub">Click to view paid invoices</div>
+  </a>
+
+  <a href="/invoices?status=overdue" class="kpi-card">
+    <div class="kpi-label">Overdue Invoices</div>
+    <div class="kpi-value" style="color: {% if metrics.overdue_count > 0 %}var(--danger){% else %}var(--text){% endif %};">{{ metrics.overdue_count }}</div>
+    <div class="kpi-sub">{{ metrics.overdue_paise | inr }} past due date</div>
+  </a>
+
+  <a href="/invoices?status=draft" class="kpi-card">
+    <div class="kpi-label">Saved Drafts</div>
+    <div class="kpi-value">{{ metrics.draft_count }}</div>
+    <div class="kpi-sub">Click to finish &amp; send</div>
+  </a>
+</div>
+
 <div class="grid-2" style="margin-bottom: 1rem;">
+  <!-- Who Owes Me -->
   <section class="card">
-    <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap;">
-      <div>
-        <h2 class="card-title" style="margin-bottom: 0.15rem;">Getting Started Checklist</h2>
-        <p class="form-hint" style="margin: 0;">{{ completed_steps }} of {{ total_steps }} steps complete</p>
-      </div>
-      {% if invoice_count == 0 %}
-      <form method="post" action="/dashboard/load-sample-data">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <button type="submit" class="btn btn-secondary btn-sm">Load sample data</button>
-      </form>
-      {% endif %}
+    <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.5rem;">
+      <h2 class="card-title" style="margin: 0;">Who Owes Me</h2>
+      <a href="/invoices?status=unpaid_all" class="form-hint">See all</a>
     </div>
 
-    <div class="checklist">
-      {% for step in checklist %}
-      <div class="checklist-item {% if step.done %}done{% endif %}">
-        <div class="checklist-left">
-          <span class="check-dot" aria-hidden="true">{% if step.done %}&#10003;{% endif %}</span>
-          <span>{{ step.title }}</span>
+    {% if who_owes_rows %}
+      {% for row in who_owes_rows %}
+        {% set inv = row.invoice %}
+        <div class="owes-row">
+          <div>
+            <a href="/invoices/{{ inv.id }}"><strong>{{ inv.customer.name }}</strong></a>
+            <div class="form-hint">
+              {{ inv.invoice_number }} &middot;
+              <span class="badge badge-{{ inv.status }}">{{ inv.status | replace('_', ' ') }}</span>
+              &middot; Due {{ inv.due_date.strftime('%d %b') }}
+            </div>
+          </div>
+          <div style="text-align: right;">
+            <div><strong>{{ inv.balance_due_paise | inr }}</strong></div>
+            <div class="action-row" style="margin-top: 0.35rem; justify-content: flex-end;">
+              <button
+                type="button"
+                class="btn btn-secondary btn-sm"
+                @click="navigator.clipboard.writeText('{{ row.pay_url }}'); $dispatch('toast', { type: 'success', message: 'Payment link copied!' })"
+              >Copy link</button>
+              <a href="{{ row.wa_link }}" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">WhatsApp</a>
+              <a href="/invoices/{{ inv.id }}#record-payment" class="btn btn-sm">Record pay</a>
+            </div>
+          </div>
         </div>
-        <a href="{{ step.href }}" class="btn btn-secondary btn-sm">{{ step.cta }}</a>
+      {% endfor %}
+    {% else %}
+      <div class="empty-state" style="padding: 1.5rem 1rem;">
+        <h2 style="font-size: 1.05rem;">Nobody owes you money right now</h2>
+        <p style="margin-bottom: 0.8rem;">Create an invoice or load sample data to explore.</p>
+        <a href="/invoices/new" class="btn btn-sm">Create Invoice</a>
       </div>
+    {% endif %}
+  </section>
+
+  <!-- Clickable Status Breakdown Chart -->
+  <section class="card">
+    <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.65rem;">
+      <h2 class="card-title" style="margin: 0;">Invoices by Status</h2>
+      <span class="form-hint">Click any bar to filter</span>
+    </div>
+
+    <div class="chart-bars">
+      {% for bar in metrics.chart_bars %}
+      <a href="/invoices?status={{ bar.status }}" class="chart-row">
+        <span style="font-size: 0.85rem; font-weight: 600;">{{ bar.label }} ({{ bar.count }})</span>
+        <div class="chart-track">
+          <div class="chart-fill" style="width: {{ bar.pct }}%; background: {{ bar.color }};"></div>
+        </div>
+        <span style="font-size: 0.85rem; font-weight: 600;">{{ bar.amount | inr }}</span>
+      </a>
       {% endfor %}
     </div>
   </section>
-
-  <section class="card">
-    <h2 class="card-title">Workspace Snapshot</h2>
-    <p class="form-hint" style="margin-top: 0;">Summary metrics &amp; charts will populate in Phase 2.</p>
-    <div class="checklist">
-      <div class="checklist-item">
-        <span>Customers</span>
-        <a href="/customers"><strong>{{ customer_count }}</strong></a>
-      </div>
-      <div class="checklist-item">
-        <span>Invoices</span>
-        <a href="/invoices"><strong>{{ invoice_count }}</strong></a>
-      </div>
-      <div class="checklist-item">
-        <span>Saved Catalogue Items</span>
-        <a href="/items"><strong>{{ item_count }}</strong></a>
-      </div>
-    </div>
-    <div style="margin-top: 1rem; display: flex; gap: 0.65rem; flex-wrap: wrap;">
-      <a href="/settings" class="btn btn-secondary btn-sm">Edit Business Details</a>
-      <a href="/scan" class="btn btn-secondary btn-sm">Scan a Bill</a>
-    </div>
-  </section>
 </div>
+
+<!-- Onboarding Checklist (always shown until all 4 done, or if no invoices yet) -->
+{% if completed_steps < total_steps or metrics.invoice_count == 0 %}
+<section class="card">
+  <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap;">
+    <div>
+      <h2 class="card-title" style="margin-bottom: 0.15rem;">Getting Started Checklist</h2>
+      <p class="form-hint" style="margin: 0;">{{ completed_steps }} of {{ total_steps }} steps complete</p>
+    </div>
+    {% if metrics.invoice_count == 0 %}
+    <form method="post" action="/dashboard/load-sample-data">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="btn btn-secondary btn-sm">Load sample data</button>
+    </form>
+    {% endif %}
+  </div>
+
+  <div class="checklist">
+    {% for step in checklist %}
+    <div class="checklist-item {% if step.done %}done{% endif %}">
+      <div class="checklist-left">
+        <span class="check-dot" aria-hidden="true">{% if step.done %}&#10003;{% endif %}</span>
+        <span>{{ step.title }}</span>
+      </div>
+      <a href="{{ step.href }}" class="btn btn-secondary btn-sm">{{ step.cta }}</a>
+    </div>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
 {% endblock %}

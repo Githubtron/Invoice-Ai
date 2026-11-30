@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}{% if customer %}Edit {{ customer.name }}{% else %}Add Customer{% endif %} — InvoiceAI{% endblock %}
+
+{% block page_header %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">{% if customer %}Edit Customer{% else %}Add Customer{% endif %}</h1>
+    <p class="page-subtitle">Save customer details once and reuse them on every invoice.</p>
+  </div>
+  <a href="{% if customer %}/customers/{{ customer.id }}{% else %}/customers{% endif %}" class="btn btn-secondary">Back</a>
+</div>
+{% endblock %}
+
+{% block content %}
+<div class="card" style="max-width: 620px;">
+  {% if error %}
+    <div class="alert alert-error" role="alert">{{ error }}</div>
+  {% endif %}
+
+  <form method="post" action="{% if customer %}/customers/{{ customer.id }}{% else %}/customers{% endif %}" class="form-stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+    <div class="form-group">
+      <label for="name" class="form-label">Customer / Business Name *</label>
+      <input id="name" name="name" type="text" class="form-control" required value="{{ customer.name if customer else '' }}" placeholder="e.g., Sharma Kirana Store">
+    </div>
+
+    <div class="grid-2">
+      <div class="form-group">
+        <label for="phone" class="form-label">Phone / WhatsApp</label>
+        <input id="phone" name="phone" type="text" class="form-control" value="{{ customer.phone or '' if customer else '' }}" placeholder="9811223344">
+      </div>
+
+      <div class="form-group">
+        <label for="email" class="form-label">Email</label>
+        <input id="email" name="email" type="email" class="form-control" value="{{ customer.email or '' if customer else '' }}" placeholder="billing@customer.com">
+      </div>
+    </div>
+
+    <div class="form-group">
+      <label for="gst_number" class="form-label">GSTIN (optional)</label>
+      <input id="gst_number" name="gst_number" type="text" class="form-control" value="{{ customer.gst_number or '' if customer else '' }}" placeholder="07AABCS1429B1Z1">
+    </div>
+
+    <div class="form-group">
+      <label for="address" class="form-label">Billing Address</label>
+      <textarea id="address" name="address" class="form-control" placeholder="Street, City, State, PIN">{{ customer.address or '' if customer else '' }}</textarea>
+    </div>
+
+    <div class="action-row">
+      <button type="submit" class="btn">{% if customer %}Save Changes{% else %}Create Customer{% endif %}</button>
+      <a href="{% if customer %}/customers/{{ customer.id }}{% else %}/customers{% endif %}" class="btn btn-secondary">Cancel</a>
+    </div>
+  </form>
+</div>
+{% endblock %}

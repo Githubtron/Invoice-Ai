@@ -1,0 +1,191 @@
+{% extends "base.html" %}
+{% block title %}{{ invoice.invoice_number }} — InvoiceAI{% endblock %}
+
+{% block page_header %}
+<div class="page-header">
+  <div>
+    <div style="display: flex; align-items: center; gap: 0.65rem; flex-wrap: wrap;">
+      <h1 class="page-title">{{ invoice.invoice_number }}</h1>
+      <span class="badge badge-{{ invoice.status }}">{{ invoice.status | replace('_', ' ') }}</span>
+    </div>
+    <p class="page-subtitle">
+      For <a href="/customers/{{ invoice.customer.id }}"><strong>{{ invoice.customer.name }}</strong></a>
+      &middot; Issued {{ invoice.issue_date.strftime('%d %b %Y') }}
+      &middot; Due {{ invoice.due_date.strftime('%d %b %Y') }}
+    </p>
+  </div>
+
+  <div class="action-row">
+    <a href="{{ back_url }}" class="btn btn-secondary btn-sm">Back to Invoices</a>
+    <a href="/invoices/{{ invoice.id }}/edit" class="btn btn-secondary btn-sm">Edit</a>
+    <form method="post" action="/invoices/{{ invoice.id }}/duplicate">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="btn btn-secondary btn-sm">Duplicate</button>
+    </form>
+    {% if invoice.is_draft %}
+    <form method="post" action="/invoices/{{ invoice.id }}/publish">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="btn btn-sm">Finalize Invoice</button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}
+
+{% block content %}
+<div class="grid-2" style="margin-bottom: 1rem; align-items: start;">
+  <!-- Share & Quick Actions -->
+  <section class="card">
+    <h2 class="card-title">Share &amp; Collect Payment</h2>
+    <div class="form-group" style="margin-bottom: 0.75rem;">
+      <label for="share-link-input" class="form-label">Customer Payment Link</label>
+      <div style="display: flex; gap: 0.5rem;">
+        <input id="share-link-input" type="text" class="form-control" readonly value="{{ pay_url }}">
+        <button
+          type="button"
+          class="btn btn-secondary"
+          @click="navigator.clipboard.writeText('{{ pay_url }}'); $dispatch('toast', { type: 'success', message: 'Payment link copied!' })"
+        >Copy</button>
+      </div>
+    </div>
+
+    <div class="action-row">
+      <a href="{{ wa_link }}" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">Share on WhatsApp</a>
+      <a href="/pay/{{ invoice.share_token }}" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">Open Public Link</a>
+      <a href="/invoices/{{ invoice.id }}/pdf" class="btn btn-secondary btn-sm">Download PDF</a>
+    </div>
+  </section>
+
+  <!-- Summary -->
+  <section class="card">
+    <h2 class="card-title">Payment Summary</h2>
+    <div class="totals-row"><span>Invoice Total</span><strong>{{ invoice.total_paise | inr }}</strong></div>
+    <div class="totals-row"><span>Paid (Net)</span><strong style="color: var(--success);">{{ invoice.paid_paise | inr }}</strong></div>
+    {% if invoice.refunded_paise > 0 %}
+    <div class="totals-row"><span>Refunded</span><strong>{{ invoice.refunded_paise | inr }}</strong></div>
+    {% endif %}
+    <div class="totals-row totals-grand">
+      <span>Balance Due</span>
+      <span style="color: {% if invoice.balance_due_paise > 0 %}var(--danger){% else %}var(--success){% endif %};">
+        {{ invoice.balance_due_paise | inr }}
+      </span>
+    </div>
+  </section>
+</div>
+
+<!-- Line Items -->
+<section class="card" style="margin-bottom: 1rem;">
+  <h2 class="card-title">Items</h2>
+  <div class="table-wrap" style="border: none; box-shadow: none;">
+    <table class="data-table responsive-table">
+      <thead>
+        <tr>
+          <th>Description</th>
+          <th class="text-right">Qty</th>
+          <th class="text-right">Rate</th>
+          <th class="text-right">GST</th>
+          <th class="text-right">Total</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in invoice.items %}
+        <tr>
+          <td data-label="Description">
+            {{ item.description }}
+            {% if item.category %}<span class="badge badge-draft" style="margin-left: 0.35rem;">{{ item.category }}</span>{% endif %}
+          </td>
+          <td data-label="Qty" class="text-right">{{ item.quantity }}</td>
+          <td data-label="Rate" class="text-right">{{ item.unit_price | inr }}</td>
+          <td data-label="GST" class="text-right">{{ item.tax_rate }}%</td>
+          <td data-label="Total" class="text-right"><strong>{{ item.total_paise | inr }}</strong></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="totals-box" style="margin-top: 1rem;">
+    <div class="totals-row"><span>Subtotal</span><span>{{ invoice.subtotal_paise | inr }}</span></div>
+    <div class="totals-row"><span>Tax</span><span>{{ invoice.tax_paise | inr }}</span></div>
+    {% if invoice.discount_paise > 0 %}
+    <div class="totals-row"><span>Discount</span><span>-{{ invoice.discount_paise | inr }}</span></div>
+    {% endif %}
+    <div class="totals-row totals-grand"><span>Total</span><span>{{ invoice.total_paise | inr }}</span></div>
+  </div>
+
+  {% if invoice.notes %}
+  <p class="form-hint" style="margin-top: 1rem;"><strong>Notes:</strong> {{ invoice.notes }}</p>
+  {% endif %}
+</section>
+
+<!-- Record Payment & Payment History -->
+<div class="grid-2" style="align-items: start;">
+  <section id="record-payment" class="card">
+    <h2 class="card-title">Record Offline / Cash Payment</h2>
+    {% if invoice.balance_due_paise > 0 %}
+    <form method="post" action="/invoices/{{ invoice.id }}/record-payment" class="form-stack">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <div class="grid-2">
+        <div class="form-group">
+          <label for="pay-amt" class="form-label">Amount (₹)</label>
+          <input id="pay-amt" name="amount_rupees" type="number" step="0.01" min="0.01" class="form-control" value="{{ '%.2f' % (invoice.balance_due_paise / 100) }}" required>
+        </div>
+        <div class="form-group">
+          <label for="pay-method" class="form-label">Method</label>
+          <select id="pay-method" name="method" class="form-control">
+            <option value="manual">Cash / Counter</option>
+            <option value="upi">UPI Transfer</option>
+            <option value="netbanking">Bank / NEFT / IMPS</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-group">
+        <label for="pay-ref" class="form-label">Reference / Note (optional)</label>
+        <input id="pay-ref" name="reference" type="text" class="form-control" placeholder="e.g., UTR or cash receipt #">
+      </div>
+      <button type="submit" class="btn">Record Payment</button>
+    </form>
+    {% else %}
+    <p class="form-hint">This invoice has no remaining balance due.</p>
+    {% endif %}
+
+    {% if invoice.captured_paise == 0 %}
+    <hr style="border: none; border-top: 1px solid var(--border); margin: 1.25rem 0;">
+    <form method="post" action="/invoices/{{ invoice.id }}/delete" @submit.prevent="askConfirm('Delete invoice?', 'Delete {{ invoice.invoice_number }} permanently? This cannot be undone.', $el)">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="btn btn-danger btn-sm">Delete Invoice</button>
+    </form>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <h2 class="card-title">Payment History</h2>
+    {% if attempts %}
+      {% for att in attempts %}
+      <div class="owes-row" style="align-items: flex-start;">
+        <div>
+          <strong>{{ att.amount | inr }}</strong> &middot; <span class="badge badge-{{ 'paid' if att.status == 'captured' else ('refunded' if att.status == 'refunded' else 'unpaid') }}">{{ att.status }}</span>
+          <div class="form-hint">{{ att.method | upper }} &middot; {{ att.created_at.strftime('%d %b %Y, %H:%M') }}</div>
+          {% if att.refunds %}
+            {% for rf in att.refunds %}
+            <div class="form-hint" style="color: var(--danger);">Refunded {{ rf.amount | inr }} ({{ rf.reason }})</div>
+            {% endfor %}
+          {% endif %}
+        </div>
+        {% if att.status == 'captured' %}
+        <form method="post" action="/invoices/{{ invoice.id }}/refund" class="action-row" @submit.prevent="askConfirm('Issue refund?', 'Refund this payment?', $el)">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="payment_attempt_id" value="{{ att.id }}">
+          <input type="number" name="amount_rupees" step="0.01" min="0.01" max="{{ '%.2f' % (att.amount / 100) }}" value="{{ '%.2f' % (att.amount / 100) }}" class="form-control" style="width: 110px; min-height: 36px; padding: 0.25rem 0.5rem;" aria-label="Refund amount">
+          <input type="hidden" name="reason" value="Merchant refund">
+          <button type="submit" class="btn btn-secondary btn-sm">Refund</button>
+        </form>
+        {% endif %}
+      </div>
+      {% endfor %}
+    {% else %}
+      <p class="form-hint">No payments recorded for this invoice yet.</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

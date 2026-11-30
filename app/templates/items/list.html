@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+{% block title %}Items Catalogue — InvoiceAI{% endblock %}
+
+{% block page_header %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Items Catalogue</h1>
+    <p class="page-subtitle">Save frequent products and services for instant invoice entry.</p>
+  </div>
+  <a href="/invoices/new" class="btn">+ New Invoice</a>
+</div>
+{% endblock %}
+
+{% block content %}
+<div class="grid-2" style="align-items: start;">
+  <section class="card">
+    <h2 class="card-title">{% if edit_item %}Edit Item{% else %}Add Catalogue Item{% endif %}</h2>
+    <form method="post" action="{% if edit_item %}/items/{{ edit_item.id }}{% else %}/items{% endif %}" class="form-stack">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+      <div class="form-group">
+        <label for="item-name" class="form-label">Item / Service Name *</label>
+        <input id="item-name" name="name" type="text" class="form-control" required value="{{ edit_item.name if edit_item else '' }}" placeholder="e.g., GST Filing Service">
+      </div>
+
+      <div class="form-group">
+        <label for="item-desc" class="form-label">Default Description</label>
+        <input id="item-desc" name="description" type="text" class="form-control" value="{{ edit_item.description or '' if edit_item else '' }}" placeholder="Shown on invoice line item">
+      </div>
+
+      <div class="grid-3">
+        <div class="form-group">
+          <label for="item-price" class="form-label">Price (₹) *</label>
+          <input id="item-price" name="default_price" type="number" step="0.01" min="0" class="form-control" required value="{{ '%.2f' % (edit_item.default_price / 100) if edit_item else '' }}" placeholder="500.00">
+        </div>
+        <div class="form-group">
+          <label for="item-tax" class="form-label">GST (%)</label>
+          <input id="item-tax" name="tax_rate" type="number" step="0.5" min="0" max="100" class="form-control" value="{{ edit_item.tax_rate if edit_item else user.default_tax_rate }}">
+        </div>
+        <div class="form-group">
+          <label for="item-unit" class="form-label">Unit</label>
+          <input id="item-unit" name="unit" type="text" class="form-control" value="{{ edit_item.unit if edit_item else 'unit' }}" placeholder="unit / kg / hr">
+        </div>
+      </div>
+
+      <div class="action-row">
+        <button type="submit" class="btn">{% if edit_item %}Save Item{% else %}Add to Catalogue{% endif %}</button>
+        {% if edit_item %}
+          <a href="/items" class="btn btn-secondary">Cancel</a>
+        {% endif %}
+      </div>
+    </form>
+  </section>
+
+  <section>
+    <form method="get" action="/items" class="filter-bar" style="margin-bottom: 0.85rem;">
+      <div class="filter-field">
+        <label for="item-search" class="form-label">Search catalogue</label>
+        <input id="item-search" name="q" type="search" class="form-control" value="{{ q }}" placeholder="Filter items...">
+      </div>
+      <button type="submit" class="btn btn-secondary">Filter</button>
+    </form>
+
+    {% if items %}
+    <div class="table-wrap">
+      <table class="data-table responsive-table">
+        <thead>
+          <tr>
+            <th>Item</th>
+            <th class="text-right">Price</th>
+            <th class="text-right">GST</th>
+            <th class="text-right">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for it in items %}
+          <tr>
+            <td data-label="Item">
+              <strong>{{ it.name }}</strong>
+              {% if it.description %}<div class="form-hint">{{ it.description }}</div>{% endif %}
+            </td>
+            <td data-label="Price" class="text-right">{{ it.default_price | inr }} / {{ it.unit }}</td>
+            <td data-label="GST" class="text-right">{{ it.tax_rate }}%</td>
+            <td data-label="Actions" class="text-right">
+              <div class="action-row" style="justify-content: flex-end;">
+                <a href="/items/{{ it.id }}/edit" class="btn btn-secondary btn-sm">Edit</a>
+                <form method="post" action="/items/{{ it.id }}/delete" @submit.prevent="askConfirm('Delete item?', 'Remove {{ it.name }} from catalogue?', $el)">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                  <button type="submit" class="btn btn-danger btn-sm">Delete</button>
+                </form>
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="empty-state">
+      <h2>No saved items yet</h2>
+      <p>Add common products or services on the left to speed up billing.</p>
+    </div>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}
