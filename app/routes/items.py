@@ -7,9 +7,15 @@ from app.auth import add_flash, get_current_user, require_csrf
 from app.database import get_db
 from app.models import Item, User
 from app.routes.dashboard import render_app_page
+from app.services.categorizer import predict_category
 from app.services.invoice_service import parse_rupees_to_paise
 
 router = APIRouter(prefix="/items", tags=["items"])
+
+
+@router.get("/suggest-category")
+def suggest_item_category(q: str = "", _user: User = Depends(get_current_user)):
+    return {"category": predict_category(q)}
 
 
 @router.get("", response_class=HTMLResponse)

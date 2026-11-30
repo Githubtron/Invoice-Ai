@@ -77,7 +77,10 @@ def build_invoice_items_from_lists(
             tax = default_tax
         tax = max(0.0, min(100.0, tax))
 
-        cat = categories[idx].strip() if idx < len(categories) and categories[idx] else None
+        cat = categories[idx].strip() if idx < len(categories) and categories[idx] else ""
+        if not cat:
+            from app.services.categorizer import predict_category
+            cat = predict_category(clean_desc)
         items.append(
             InvoiceItem(
                 description=clean_desc,

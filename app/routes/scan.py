@@ -12,6 +12,7 @@ from app.database import get_db
 from app.models import Customer, User
 from app.routes.dashboard import render_app_page
 from app.services.invoice_service import generate_invoice_number
+from app.services.categorizer import predict_category
 from app.services.ocr_service import extract_text_from_image, parse_bill_text
 
 router = APIRouter(prefix="/scan", tags=["scan"])
@@ -107,6 +108,9 @@ async def scan_upload(
     lines = (parsed.get("items") if parsed else []) or [
         {"description": "", "quantity": 1, "unit_price": "", "tax_rate": user.default_tax_rate}
     ]
+    for ln in lines:
+        if not ln.get("category"):
+            ln["category"] = predict_category(ln.get("description", ""))
 
     return render_app_page(
         request,

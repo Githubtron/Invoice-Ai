@@ -141,12 +141,26 @@
               class="form-control"
               x-model="line.description"
               @focus="line.open = true"
-              @input="line.open = true"
+              @input="line.open = true; scheduleCategorySuggest(idx)"
+              @blur="suggestCategory(idx)"
               placeholder="Type or pick from catalogue..."
               autocomplete="off"
               required
             >
-            <input type="hidden" name="item_category" :value="line.category || ''">
+            <div style="margin-top: 0.35rem; display: flex; align-items: center; gap: 0.4rem;">
+              <label class="form-hint" :for="'cat-' + idx" style="margin: 0;">Category:</label>
+              <select :id="'cat-' + idx" name="item_category" class="form-control" style="min-height: 32px; padding: 0.2rem 0.5rem; font-size: 0.82rem; width: auto;" x-model="line.category">
+                <option value="">Auto</option>
+                <option value="Kitchen Supplies">Kitchen Supplies</option>
+                <option value="Transport">Transport</option>
+                <option value="Utilities">Utilities</option>
+                <option value="Salary">Salary</option>
+                <option value="Equipment">Equipment</option>
+                <option value="Marketing">Marketing</option>
+                <option value="Rent">Rent</option>
+                <option value="Other">Other</option>
+              </select>
+            </div>
             <div x-show="line.open && filteredCatalogue(line.description).length > 0" x-cloak class="autocomplete-list">
               <template x-for="catItem in filteredCatalogue(line.description)" :key="catItem.id">
                 <button type="button" class="autocomplete-item" @click="applyCatalogueItem(idx, catItem)">
@@ -290,7 +304,27 @@ function invoiceBuilder() {
       this.lines[idx].tax_rate = item.tax_rate;
       this.lines[idx].open = false;
       this.lastTaxRate = Number(item.tax_rate) || 0;
+      this.suggestCategory(idx);
       this.scheduleAutosave();
+    },
+
+    scheduleCategorySuggest(idx) {
+      clearTimeout(this.catTimer);
+      this.catTimer = setTimeout(() => this.suggestCategory(idx), 250);
+    },
+
+    async suggestCategory(idx) {
+      const desc = (this.lines[idx]?.description || "").trim();
+      if (!desc) return;
+      try {
+        const resp = await fetch("/items/suggest-category?q=" + encodeURIComponent(desc));
+        if (resp.ok) {
+          const data = await resp.json();
+          if (data.category) {
+            this.lines[idx].category = data.category;
+          }
+        }
+      } catch (_e) {}
     },
 
     addLine() {
