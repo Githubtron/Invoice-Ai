@@ -237,23 +237,4 @@ def global_search(
     )
 
 
-# --- Shell Placeholder Routes (replaced in Phase 7) ---
-
-
-@router.get("/assistant", response_class=HTMLResponse)
-def assistant_placeholder(request: Request, user: User = Depends(get_current_user)):
-    return render_app_page(
-        request,
-        "placeholder.html",
-        user,
-        active_nav="assistant",
-        context={
-            "breadcrumbs": [{"label": "Dashboard", "href": "/dashboard"}, {"label": "Assistant"}],
-            "title": "AI Assistant",
-            "subtitle": "Ask plain-English questions about your invoices and payments.",
-            "empty_title": "AI Assistant coming in Phase 7",
-            "empty_body": "Ask things like 'Who owes me money?' or 'Total unpaid this month?' with instant links.",
-            "cta_label": "Back to Dashboard",
-            "cta_href": "/dashboard",
-        },
-    )
+# --- Dashboard & Shell Routes ---
