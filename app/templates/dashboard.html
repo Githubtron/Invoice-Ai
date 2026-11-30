@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}Dashboard — InvoiceAI{% endblock %}
+
+{% block page_header %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Dashboard</h1>
+    <p class="page-subtitle">Welcome, {{ user.name }}{% if user.business_name %} ({{ user.business_name }}){% endif %}</p>
+  </div>
+  <a href="/invoices/new" class="btn">+ New Invoice</a>
+</div>
+{% endblock %}
+
+{% block content %}
+<div class="grid-2" style="margin-bottom: 1rem;">
+  <section class="card">
+    <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap;">
+      <div>
+        <h2 class="card-title" style="margin-bottom: 0.15rem;">Getting Started Checklist</h2>
+        <p class="form-hint" style="margin: 0;">{{ completed_steps }} of {{ total_steps }} steps complete</p>
+      </div>
+      {% if invoice_count == 0 %}
+      <form method="post" action="/dashboard/load-sample-data">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit" class="btn btn-secondary btn-sm">Load sample data</button>
+      </form>
+      {% endif %}
+    </div>
+
+    <div class="checklist">
+      {% for step in checklist %}
+      <div class="checklist-item {% if step.done %}done{% endif %}">
+        <div class="checklist-left">
+          <span class="check-dot" aria-hidden="true">{% if step.done %}&#10003;{% endif %}</span>
+          <span>{{ step.title }}</span>
+        </div>
+        <a href="{{ step.href }}" class="btn btn-secondary btn-sm">{{ step.cta }}</a>
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+
+  <section class="card">
+    <h2 class="card-title">Workspace Snapshot</h2>
+    <p class="form-hint" style="margin-top: 0;">Summary metrics &amp; charts will populate in Phase 2.</p>
+    <div class="checklist">
+      <div class="checklist-item">
+        <span>Customers</span>
+        <a href="/customers"><strong>{{ customer_count }}</strong></a>
+      </div>
+      <div class="checklist-item">
+        <span>Invoices</span>
+        <a href="/invoices"><strong>{{ invoice_count }}</strong></a>
+      </div>
+      <div class="checklist-item">
+        <span>Saved Catalogue Items</span>
+        <a href="/items"><strong>{{ item_count }}</strong></a>
+      </div>
+    </div>
+    <div style="margin-top: 1rem; display: flex; gap: 0.65rem; flex-wrap: wrap;">
+      <a href="/settings" class="btn btn-secondary btn-sm">Edit Business Details</a>
+      <a href="/scan" class="btn btn-secondary btn-sm">Scan a Bill</a>
+    </div>
+  </section>
+</div>
+{% endblock %}

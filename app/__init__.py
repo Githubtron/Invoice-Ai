@@ -1,14 +1,26 @@
 from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import quote
 
-from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi import Depends, FastAPI, Request
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import text
 
+from app.auth import (
+    CSRF_COOKIE,
+    FLASH_COOKIE,
+    SESSION_MAX_AGE,
+    AuthRedirectException,
+    build_login_redirect,
+    get_current_user_optional,
+    safe_next_url,
+)
 from app.config import settings
 from app.database import SessionLocal, init_db
+from app.models import User
+from app.routes import auth_routes, dashboard
 from app.utils import format_inr
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -27,9 +39,32 @@ async def lifespan(_app: FastAPI):
 
 def create_app() -> FastAPI:
     app = FastAPI(title=settings.app_name, debug=settings.debug, lifespan=lifespan)
+    app.state.templates = templates
 
     if STATIC_DIR.exists():
         app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+    @app.middleware("http")
+    async def cookie_cleanup_middleware(request: Request, call_next):
+        response: Response = await call_next(request)
+        if getattr(request.state, "set_csrf_cookie", False):
+            response.set_cookie(
+                key=CSRF_COOKIE,
+                value=request.state.csrf_token,
+                max_age=SESSION_MAX_AGE * 7,
+                httponly=True,
+                samesite="lax",
+            )
+        if getattr(request.state, "clear_flash_cookie", False):
+            response.delete_cookie(key=FLASH_COOKIE)
+        return response
+
+    @app.exception_handler(AuthRedirectException)
+    async def auth_redirect_handler(request: Request, exc: AuthRedirectException):
+        if request.headers.get("HX-Request") == "true":
+            encoded = quote(safe_next_url(exc.next_url), safe="/")
+            return Response(status_code=200, headers={"HX-Redirect": f"/login?next={encoded}"})
+        return build_login_redirect(exc.next_url, expired=exc.expired)
 
     @app.get("/health", tags=["system"])
     def health_check():
@@ -44,20 +79,14 @@ def create_app() -> FastAPI:
                 content={"status": "error", "detail": str(exc)},
             )
 
-    @app.get("/", response_class=HTMLResponse, tags=["system"])
-    def root_index(request: Request):
-        return HTMLResponse(
-            content=(
-                "<html><head><title>InvoiceAI</title>"
-                '<link rel="stylesheet" href="/static/style.css">'
-                "</head><body class='error-page'>"
-                "<main class='error-card'>"
-                "<h1>InvoiceAI</h1>"
-                "<p>Foundation ready. Auth & dashboard shell coming in Phase 1.</p>"
-                "<a class='btn' href='/health'>Check Health</a>"
-                "</main></body></html>"
-            )
-        )
+    @app.get("/", tags=["system"])
+    def root_index(user: User | None = Depends(get_current_user_optional)):
+        if user:
+            return RedirectResponse(url="/dashboard", status_code=303)
+        return RedirectResponse(url="/login", status_code=303)
+
+    app.include_router(auth_routes.router)
+    app.include_router(dashboard.router)
 
     @app.exception_handler(404)
     async def not_found_handler(request: Request, _exc):

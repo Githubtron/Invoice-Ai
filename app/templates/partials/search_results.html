@@ -1,0 +1,30 @@
+{% if invoices or customers %}
+  {% if invoices %}
+    <div class="search-group-title">Invoices</div>
+    {% for inv in invoices %}
+      <a href="/invoices" class="search-result-item">
+        <div>
+          <strong>{{ inv.invoice_number }}</strong>
+          <div class="form-hint">{{ inv.customer.name if inv.customer else '' }} &middot; {{ inv.status | replace('_', ' ') | title }}</div>
+        </div>
+        <strong>{{ inv.total_paise | inr }}</strong>
+      </a>
+    {% endfor %}
+  {% endif %}
+  {% if customers %}
+    <div class="search-group-title">Customers</div>
+    {% for cust in customers %}
+      <a href="/customers" class="search-result-item">
+        <div>
+          <strong>{{ cust.name }}</strong>
+          <div class="form-hint">{{ cust.phone or cust.email or 'Customer' }}</div>
+        </div>
+        <span class="form-hint">View</span>
+      </a>
+    {% endfor %}
+  {% endif %}
+{% else %}
+  <div style="padding: 0.9rem; color: var(--muted); font-size: 0.9rem;">
+    No matches found for "{{ query }}".
+  </div>
+{% endif %}

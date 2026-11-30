@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Create Account — InvoiceAI</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="auth-page">
+  <main class="auth-card">
+    <div class="auth-header">
+      <img src="/static/logo.svg" alt="InvoiceAI logo">
+      <div>
+        <h1 style="margin: 0; font-size: 1.3rem;">Create your InvoiceAI account</h1>
+        <p style="margin: 0; font-size: 0.9rem; color: var(--muted);">Start billing in under a minute</p>
+      </div>
+    </div>
+
+    {% if error %}
+      <div class="alert alert-error" role="alert">{{ error }}</div>
+    {% endif %}
+
+    <form method="post" action="/signup" class="form-stack">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+      <div class="form-group">
+        <label for="name" class="form-label">Your full name</label>
+        <input id="name" name="name" type="text" class="form-control" value="{{ name }}" required placeholder="e.g., Rajesh Sharma">
+      </div>
+
+      <div class="form-group">
+        <label for="business_name" class="form-label">Business / Shop name (optional)</label>
+        <input id="business_name" name="business_name" type="text" class="form-control" value="{{ business_name }}" placeholder="e.g., Sharma Traders">
+      </div>
+
+      <div class="form-group">
+        <label for="email" class="form-label">Email address</label>
+        <input id="email" name="email" type="email" class="form-control" value="{{ email }}" required autocomplete="email" placeholder="you@business.com">
+      </div>
+
+      <div class="form-group">
+        <label for="password" class="form-label">Password</label>
+        <input id="password" name="password" type="password" class="form-control" required minlength="6" autocomplete="new-password" placeholder="At least 6 characters">
+      </div>
+
+      <button type="submit" class="btn btn-block">Create Account</button>
+    </form>
+
+    <div class="auth-footer">
+      Already have an account? <a href="/login">Sign in</a>
+    </div>
+  </main>
+</body>
+</html>

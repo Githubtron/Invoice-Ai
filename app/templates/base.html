@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="csrf-token" content="{{ csrf_token }}">
+  <title>{% block title %}InvoiceAI{% endblock %}</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="https://unpkg.com/htmx.org@2.0.4/dist/htmx.min.js" defer></script>
+  <script src="https://unpkg.com/alpinejs@3.14.8/dist/cdn.min.js" defer></script>
+  <script id="flashes-data" type="application/json">{{ flashes | tojson }}</script>
+</head>
+<body
+  x-data="{
+    drawerOpen: false,
+    searchOpen: false,
+    toasts: JSON.parse(document.getElementById('flashes-data').textContent || '[]'),
+    confirmOpen: false,
+    confirmTitle: 'Are you sure?',
+    confirmMessage: '',
+    confirmForm: null,
+    init() {
+      this.toasts.forEach((t, i) => {
+        setTimeout(() => { this.removeToast(i); }, 5000);
+      });
+    },
+    addToast(type, message) {
+      this.toasts.push({ type, message });
+      const idx = this.toasts.length - 1;
+      setTimeout(() => { this.removeToast(idx); }, 5000);
+    },
+    removeToast(idx) {
+      if (this.toasts[idx]) this.toasts.splice(idx, 1);
+    },
+    askConfirm(title, message, formEl) {
+      this.confirmTitle = title;
+      this.confirmMessage = message;
+      this.confirmForm = formEl;
+      this.confirmOpen = true;
+    },
+    runConfirm() {
+      this.confirmOpen = false;
+      if (this.confirmForm) {
+        this.confirmForm.submit();
+      }
+    }
+  }"
+  @toast.window="addToast($event.detail.type || 'info', $event.detail.message)"
+>
+  <div id="global-htmx-bar" class="htmx-progress-bar" aria-hidden="true"></div>
+
+  <!-- Toast notifications -->
+  <div class="toast-container" aria-live="polite">
+    <template x-for="(toast, idx) in toasts" :key="idx">
+      <div class="toast" :class="'toast-' + (toast.type || 'info')" role="status">
+        <span x-text="toast.message"></span>
+        <button type="button" class="toast-close" @click="removeToast(idx)" aria-label="Dismiss message">&times;</button>
+      </div>
+    </template>
+  </div>
+
+  <!-- Destructive action confirmation dialog -->
+  <div x-show="confirmOpen" x-cloak class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+    <div class="modal-card" @click.away="confirmOpen = false">
+      <h2 id="confirm-title" class="card-title" x-text="confirmTitle"></h2>
+      <p x-text="confirmMessage" style="margin: 0; color: var(--text-secondary);"></p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-secondary" @click="confirmOpen = false">Cancel</button>
+        <button type="button" class="btn btn-danger" @click="runConfirm()">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="app-shell">
+    <!-- Desktop Sidebar -->
+    <aside class="sidebar" aria-label="Primary navigation">
+      <div class="sidebar-brand">
+        <img src="/static/logo.svg" alt="InvoiceAI logo">
+        <div>
+          <span class="brand-name">InvoiceAI</span>
+          <span class="brand-company">{{ user.business_name or user.name }}</span>
+        </div>
+      </div>
+
+      <nav class="nav-list">
+        <a href="/dashboard" class="nav-link {% if active_nav == 'dashboard' %}active{% endif %}">Dashboard</a>
+        <a href="/invoices" class="nav-link {% if active_nav == 'invoices' %}active{% endif %}">Invoices</a>
+        <a href="/customers" class="nav-link {% if active_nav == 'customers' %}active{% endif %}">Customers</a>
+        <a href="/items" class="nav-link {% if active_nav == 'items' %}active{% endif %}">Catalogue</a>
+        <a href="/payments" class="nav-link {% if active_nav == 'payments' %}active{% endif %}">Payments</a>
+        <a href="/scan" class="nav-link {% if active_nav == 'scan' %}active{% endif %}">Scan Bill</a>
+        <a href="/assistant" class="nav-link {% if active_nav == 'assistant' %}active{% endif %}">Assistant</a>
+      </nav>
+
+      <div class="sidebar-footer">
+        <a href="/settings" class="nav-link {% if active_nav == 'settings' %}active{% endif %}">Business Settings</a>
+        <form method="post" action="/logout">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button type="submit" class="btn btn-secondary btn-sm btn-block">Log out</button>
+        </form>
+      </div>
+    </aside>
+
+    <!-- Mobile Slide-Out Drawer -->
+    <div x-show="drawerOpen" x-cloak class="mobile-drawer-backdrop" @click="drawerOpen = false"></div>
+    <aside x-show="drawerOpen" x-cloak class="mobile-drawer" aria-label="Mobile menu">
+      <div class="sidebar-brand" style="justify-content: space-between;">
+        <div style="display: flex; align-items: center; gap: 0.6rem;">
+          <img src="/static/logo.svg" alt="InvoiceAI logo">
+          <div>
+            <span class="brand-name">InvoiceAI</span>
+            <span class="brand-company">{{ user.business_name or user.name }}</span>
+          </div>
+        </div>
+        <button type="button" class="toast-close" @click="drawerOpen = false" aria-label="Close menu">&times;</button>
+      </div>
+
+      <nav class="nav-list">
+        <a href="/dashboard" class="nav-link {% if active_nav == 'dashboard' %}active{% endif %}">Dashboard</a>
+        <a href="/invoices" class="nav-link {% if active_nav == 'invoices' %}active{% endif %}">Invoices</a>
+        <a href="/customers" class="nav-link {% if active_nav == 'customers' %}active{% endif %}">Customers</a>
+        <a href="/items" class="nav-link {% if active_nav == 'items' %}active{% endif %}">Catalogue</a>
+        <a href="/payments" class="nav-link {% if active_nav == 'payments' %}active{% endif %}">Payments</a>
+        <a href="/scan" class="nav-link {% if active_nav == 'scan' %}active{% endif %}">Scan Bill</a>
+        <a href="/assistant" class="nav-link {% if active_nav == 'assistant' %}active{% endif %}">Assistant</a>
+      </nav>
+
+      <div class="sidebar-footer">
+        <a href="/settings" class="nav-link {% if active_nav == 'settings' %}active{% endif %}">Business Settings</a>
+        <form method="post" action="/logout">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button type="submit" class="btn btn-secondary btn-sm btn-block">Log out</button>
+        </form>
+      </div>
+    </aside>
+
+    <!-- Main Content Column -->
+    <div class="main-area">
+      <header class="topbar">
+        <button type="button" class="mobile-menu-btn" @click="drawerOpen = true" aria-label="Open menu">
+          &#9776;
+        </button>
+
+        <a href="/dashboard" class="mobile-brand" aria-label="InvoiceAI Home">
+          <img src="/static/logo.svg" alt="InvoiceAI">
+        </a>
+
+        <div class="search-wrap" @click.away="searchOpen = false">
+          <label for="global-search" class="form-hint" style="position:absolute;left:-9999px;">Search invoices or customers</label>
+          <input
+            id="global-search"
+            type="search"
+            name="q"
+            class="search-input"
+            placeholder="Search invoice #, customer, amount..."
+            autocomplete="off"
+            hx-get="/search"
+            hx-trigger="input changed delay:250ms, search"
+            hx-target="#global-search-results"
+            hx-indicator="#global-htmx-bar"
+            @focus="searchOpen = true"
+            @input="searchOpen = true"
+          >
+          <div id="global-search-results" x-show="searchOpen" x-cloak class="search-dropdown"></div>
+        </div>
+
+        <div class="topbar-actions">
+          <a href="/invoices/new" class="btn">
+            <span>+</span>
+            <span class="btn-new-invoice-label">New Invoice</span>
+          </a>
+        </div>
+      </header>
+
+      <main class="page-container">
+        {% if breadcrumbs %}
+        <nav class="breadcrumbs" aria-label="Breadcrumb">
+          {% for crumb in breadcrumbs %}
+            {% if not loop.last and crumb.href %}
+              <a href="{{ crumb.href }}">{{ crumb.label }}</a>
+              <span aria-hidden="true">/</span>
+            {% else %}
+              <span aria-current="page">{{ crumb.label }}</span>
+            {% endif %}
+          {% endfor %}
+        </nav>
+        {% endif %}
+
+        {% block page_header %}{% endblock %}
+        {% block content %}{% endblock %}
+      </main>
+    </div>
+  </div>
+
+  <!-- Mobile Bottom Navigation -->
+  <nav class="bottom-nav" aria-label="Mobile bottom navigation">
+    <a href="/dashboard" class="bottom-nav-item {% if active_nav == 'dashboard' %}active{% endif %}">Home</a>
+    <a href="/invoices" class="bottom-nav-item {% if active_nav == 'invoices' %}active{% endif %}">Invoices</a>
+    <a href="/customers" class="bottom-nav-item {% if active_nav == 'customers' %}active{% endif %}">Customers</a>
+    <a href="/scan" class="bottom-nav-item {% if active_nav == 'scan' %}active{% endif %}">Scan</a>
+    <a href="/assistant" class="bottom-nav-item {% if active_nav == 'assistant' %}active{% endif %}">AI</a>
+  </nav>
+
+  <script>
+    document.addEventListener("DOMContentLoaded", function () {
+      document.body.addEventListener("htmx:configRequest", function (evt) {
+        var meta = document.querySelector('meta[name="csrf-token"]');
+        if (meta && evt.detail.verb !== "get") {
+          evt.detail.headers["X-CSRF-Token"] = meta.getAttribute("content");
+        }
+      });
+    });
+  </script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>
