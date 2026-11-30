@@ -22,13 +22,13 @@ def _refresh_env() -> None:
         load_dotenv(override=True)
 
 
-def _get_openrouter_key() -> str:
+def _get_groq_key() -> str:
     _refresh_env()
-    return os.getenv("OPENROUTER_API_KEY", "").strip()
+    return os.getenv("GROQ_API_KEY", "").strip()
 
 
 def is_llm_configured() -> bool:
-    return bool(_get_openrouter_key())
+    return bool(_get_groq_key())
 
 
 # --- Safe, read-only, strictly user-scoped tool functions (NO raw SQL) ---
@@ -243,7 +243,7 @@ def _completion_with_retry(**kwargs):
     last_exc: Exception | None = None
     for _ in range(2):
         try:
-            return litellm.completion(timeout=25, num_retries=0, **kwargs)
+            return litellm.completion(timeout=25, num_retries=0, max_tokens=512, **kwargs)
         except Exception as exc:
             last_exc = exc
     assert last_exc is not None
@@ -272,10 +272,10 @@ def run_assistant_query(db: Session, user: User, prompt: str) -> tuple[str, bool
         _log_llm_call(db, user.id, clean_prompt, cached.response, cached.model, tokens_used=0, cache_hit=True)
         return cached.response, True
 
-    api_key = _get_openrouter_key()
+    api_key = _get_groq_key()
     if not api_key:
         msg = (
-            "No AI API key is configured in `.env` (`OPENROUTER_API_KEY`). "
+            "No AI API key is configured in `.env` (`GROQ_API_KEY`). "
             "Add your key to enable live AI responses. Meanwhile, you can view "
             "[Overdue Invoices](/invoices?status=overdue), [All Open Dues](/invoices?status=unpaid_all), "
             "or your [Dashboard](/dashboard)."
@@ -283,8 +283,8 @@ def run_assistant_query(db: Session, user: User, prompt: str) -> tuple[str, bool
         _log_llm_call(db, user.id, clean_prompt, msg, "none", tokens_used=0, cache_hit=False)
         return msg, False
 
-    if not os.getenv("OPENROUTER_API_KEY"):
-        os.environ["OPENROUTER_API_KEY"] = api_key
+    if not os.getenv("GROQ_API_KEY"):
+        os.environ["GROQ_API_KEY"] = api_key
 
     messages = [
         {
@@ -345,7 +345,7 @@ def run_assistant_query(db: Session, user: User, prompt: str) -> tuple[str, bool
         code_suffix = f" {status}" if status else ""
         err_msg = (
             f"The AI assistant could not complete the request ({type(exc).__name__}{code_suffix}). "
-            "Please check LITELLM_MODEL and OPENROUTER_API_KEY in .env and try again."
+            "Please check LITELLM_MODEL and GROQ_API_KEY in .env and try again."
         )
         _log_llm_call(db, user.id, clean_prompt, err_msg, f"{model_name}:error", tokens_used=total_tokens, cache_hit=False)
         return err_msg, False

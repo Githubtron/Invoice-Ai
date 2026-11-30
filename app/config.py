@@ -21,8 +21,8 @@ class Settings:
     tesseract_cmd: str = os.getenv("TESSERACT_CMD", "")
 
     # Optional AI Assistant
-    litellm_model: str = os.getenv("LITELLM_MODEL", "openrouter/openai/gpt-4o-mini")
-    openrouter_api_key: str = os.getenv("OPENROUTER_API_KEY", "")
+    litellm_model: str = os.getenv("LITELLM_MODEL", "groq/llama-3.3-70b-versatile")
+    groq_api_key: str = os.getenv("GROQ_API_KEY", "")
 
 
 settings = Settings()

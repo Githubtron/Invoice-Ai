@@ -28,7 +28,7 @@ def _decode_sse(body: str) -> str:
 
 
 def test_assistant_without_api_key_is_friendly_and_streams(monkeypatch):
-    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
     Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)
     run_seed()
@@ -44,7 +44,7 @@ def test_assistant_without_api_key_is_friendly_and_streams(monkeypatch):
         page = client.get("/assistant")
         assert page.status_code == 200
         assert "No LLM API key is set" in page.text
-        assert "OPENROUTER_API_KEY" in page.text
+        assert "GROQ_API_KEY" in page.text
         csrf = _csrf(page.text)
 
         sse = client.post(
@@ -56,19 +56,19 @@ def test_assistant_without_api_key_is_friendly_and_streams(monkeypatch):
         assert "text/event-stream" in sse.headers["content-type"]
         full = _decode_sse(sse.text)
         assert "No AI API key" in full
-        assert "OPENROUTER_API_KEY" in full
+        assert "GROQ_API_KEY" in full
         assert "/invoices?status=overdue" in full
 
 
-def test_openrouter_settings_and_env_detection(monkeypatch):
+def test_groq_settings_and_env_detection(monkeypatch):
     from app.config import settings
     from app.services.assistant_service import is_llm_configured
 
-    assert settings.litellm_model.startswith("openrouter/")
-    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    assert settings.litellm_model.startswith("groq/")
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
     assert is_llm_configured() is False
 
-    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-test-key")
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_test_key")
     assert is_llm_configured() is True
 
 
@@ -108,7 +108,7 @@ def test_assistant_tool_calling_cache_and_llm_logs(monkeypatch):
         )
 
     import app.services.assistant_service as asst_mod
-    monkeypatch.setattr(asst_mod, "is_llm_configured", lambda: True)
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_test")
     monkeypatch.setattr(asst_mod.litellm, "completion", fake_completion)
 
     app = create_app()
@@ -163,7 +163,7 @@ def test_assistant_errors_are_not_cached(monkeypatch):
         return SimpleNamespace(choices=[SimpleNamespace(message=msg)], usage=SimpleNamespace(total_tokens=15))
 
     import app.services.assistant_service as asst_mod
-    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-test")
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_test")
     monkeypatch.setattr(asst_mod.litellm, "completion", flaky_completion)
 
     app = create_app()
