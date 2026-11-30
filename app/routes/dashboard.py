@@ -237,26 +237,7 @@ def global_search(
     )
 
 
-# --- Shell Placeholder Routes (replaced in Phases 5-7) ---
-
-
-@router.get("/scan", response_class=HTMLResponse)
-def scan_placeholder(request: Request, user: User = Depends(get_current_user)):
-    return render_app_page(
-        request,
-        "placeholder.html",
-        user,
-        active_nav="scan",
-        context={
-            "breadcrumbs": [{"label": "Dashboard", "href": "/dashboard"}, {"label": "Scan Bill"}],
-            "title": "Scan Bill (OCR)",
-            "subtitle": "Snap or upload a bill to turn it into an editable invoice.",
-            "empty_title": "Bill scanner coming in Phase 5",
-            "empty_body": "Upload a bill image from phone or desktop to auto-extract line items and totals.",
-            "cta_label": "Back to Dashboard",
-            "cta_href": "/dashboard",
-        },
-    )
+# --- Shell Placeholder Routes (replaced in Phase 7) ---
 
 
 @router.get("/assistant", response_class=HTMLResponse)
