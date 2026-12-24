@@ -7,6 +7,7 @@ from datetime import date, datetime
 from io import BytesIO
 
 import pytesseract
+from dotenv import load_dotenv
 from PIL import Image, ImageEnhance, ImageOps, UnidentifiedImageError
 
 from app.config import settings
@@ -14,12 +15,17 @@ from app.services.invoice_service import parse_rupees_to_paise
 
 
 def _configure_tesseract() -> str | None:
-    """Locate tesseract binary from .env setting, PATH, or default Windows install folder."""
+    """Locate tesseract binary: TESSERACT_CMD -> default Windows install paths -> PATH."""
+    if "PYTEST_CURRENT_TEST" not in os.environ:
+        load_dotenv(override=True)
+    env_cmd = os.getenv("TESSERACT_CMD", settings.tesseract_cmd).strip()
+    local_app_data = os.path.expandvars(r"%LOCALAPPDATA%\Programs\Tesseract-OCR\tesseract.exe")
     candidates = [
-        settings.tesseract_cmd.strip(),
-        shutil.which("tesseract") or "",
+        env_cmd,
         r"C:\Program Files\Tesseract-OCR\tesseract.exe",
         r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe",
+        local_app_data,
+        shutil.which("tesseract") or "",
     ]
     for path in candidates:
         if path and os.path.isfile(path):

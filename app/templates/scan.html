@@ -61,11 +61,18 @@
       <input type="hidden" name="customer_id" :value="customerId">
 
       <div class="form-group">
-        <div style="display: flex; justify-content: space-between; align-items: center;">
+        <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
           <label for="scan-customer" class="form-label">Customer *</label>
-          {% if vendor_guess %}
-            <span class="form-hint">Detected vendor: <strong>{{ vendor_guess }}</strong></span>
-          {% endif %}
+          <div style="display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap;">
+            {% if matched_customer_id %}
+              <span class="badge badge-paid" style="font-size: 0.72rem;">
+                Matched by {{ matched_customer_reason }}{% if matched_customer_reason == 'name' %} ({{ matched_customer_score }}%){% endif %}
+              </span>
+            {% endif %}
+            {% if vendor_guess %}
+              <span class="form-hint">Detected vendor: <strong>{{ vendor_guess }}</strong></span>
+            {% endif %}
+          </div>
         </div>
         <select id="scan-customer" class="form-control" x-model="customerId" required>
           <option value="">Select customer...</option>
@@ -97,6 +104,11 @@
       <div>
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
           <label class="form-label" style="margin: 0;">Extracted Line Items</label>
+          <button type="button" class="btn btn-secondary btn-sm" @click="addLine()">+ Add Line</button>
+        </div>
+
+        <div x-show="lines.length === 0" style="border: 1px dashed var(--border); border-radius: 8px; padding: 1rem; text-align: center; background: var(--surface-alt); margin-bottom: 0.5rem;">
+          <p class="form-hint" style="margin: 0 0 0.6rem;">No line items were extracted from this bill.</p>
           <button type="button" class="btn btn-secondary btn-sm" @click="addLine()">+ Add Line</button>
         </div>
 
@@ -154,11 +166,11 @@ function scanInvoiceForm() {
   return {
     customers: JSON.parse(document.getElementById("scan-customers-data")?.textContent || "[]"),
     lines: JSON.parse(document.getElementById("scan-lines-data")?.textContent || "[]"),
-    customerId: "",
+    customerId: {{ (matched_customer_id or '') | tojson }},
     quickCustName: {{ (vendor_guess or '') | tojson }},
 
     addLine() {
-      this.lines.push({ description: "", quantity: 1, unit_price: "", tax_rate: {{ user.default_tax_rate }} });
+      this.lines.push({ description: "", quantity: 1, unit_price: "", tax_rate: {{ user.default_tax_rate }}, category: "" });
     },
 
     async quickAddCustomer() {
