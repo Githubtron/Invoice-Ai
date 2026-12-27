@@ -45,6 +45,10 @@ def init_db() -> None:
     Base.metadata.create_all(bind=engine)
     with engine.begin() as conn:
         _ensure_column(conn, "users", "allow_cloud_extraction", "BOOLEAN NOT NULL DEFAULT 1")
+        _ensure_column(conn, "users", "scan_confidence_threshold", "REAL NOT NULL DEFAULT 0.80")
+        _ensure_column(conn, "invoices", "direction", "VARCHAR(16) NOT NULL DEFAULT 'sales'")
+        _ensure_column(conn, "invoices", "created_from_scan", "BOOLEAN NOT NULL DEFAULT 0")
+        _ensure_column(conn, "invoices", "auto_created", "BOOLEAN NOT NULL DEFAULT 0")
 
 
 def get_db():

@@ -5,7 +5,7 @@
 <div class="page-header">
   <div>
     <h1 class="page-title">Scan Bill</h1>
-    <p class="page-subtitle">Take a photo or upload a bill image / PDF to extract invoice details automatically.</p>
+    <p class="page-subtitle">Upload a photo or PDF — high-confidence bills auto-create as draft invoices, uncertain bills open here for review.</p>
   </div>
   <a href="/invoices/new" class="btn btn-secondary">Enter Manually Instead</a>
 </div>
@@ -16,38 +16,94 @@
   <div class="alert alert-warning" role="alert">{{ error }}</div>
 {% endif %}
 
+<div class="grid-2" style="align-items: start; margin-bottom: 1rem;">
+  <section class="card">
+    <h2 class="card-title">1. Single Bill (Auto-Create Draft)</h2>
+    <form method="post" action="/scan" enctype="multipart/form-data" class="form-stack">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <div class="form-group">
+        <label for="bill_image" class="form-label">Bill Image or PDF (JPG, PNG, WEBP, PDF)</label>
+        <input
+          id="bill_image"
+          name="bill_image"
+          type="file"
+          accept="image/*,.pdf,application/pdf"
+          capture="environment"
+          class="form-control"
+          required
+        >
+        <p class="form-hint" style="margin: 0.35rem 0 0;">
+          {% if cloud_enabled and cloud_configured %}
+            Privacy notice: Uploaded bills are sent to the configured cloud vision provider for extraction. You can turn off cloud extraction in <a href="/settings">Business Settings</a>.
+          {% elif not cloud_enabled %}
+            Cloud extraction is turned off in <a href="/settings">Business Settings</a> — using local Tesseract OCR (reduced accuracy on photos/handwriting).
+          {% else %}
+            No cloud vision API key configured — using local Tesseract OCR (reduced accuracy on photos/handwriting).
+          {% endif %}
+        </p>
+      </div>
+      <div class="action-row" style="justify-content: space-between;">
+        <span class="form-hint">Auto-create threshold: <strong>{{ (confidence_threshold * 100) | round | int }}%</strong> (always saved as Draft)</span>
+        <button type="submit" class="btn">Scan &amp; Extract</button>
+      </div>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2 class="card-title">Batch Upload Queue</h2>
+    <form method="post" action="/scan/batch" enctype="multipart/form-data" class="form-stack">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <div class="form-group">
+        <label for="bill_files" class="form-label">Upload Multiple Bills</label>
+        <input
+          id="bill_files"
+          name="bill_files"
+          type="file"
+          accept="image/*,.pdf,application/pdf"
+          multiple
+          class="form-control"
+          required
+        >
+        <p class="form-hint" style="margin: 0.35rem 0 0;">Processed sequentially with rate-limit pacing, 429 backoff, and image-hash caching.</p>
+      </div>
+      <div>
+        <button type="submit" class="btn btn-secondary">Queue Batch Upload</button>
+      </div>
+    </form>
+  </section>
+</div>
+
+{% if batch_job %}
 <section class="card" style="margin-bottom: 1rem;">
-  <h2 class="card-title">1. Upload or Capture Bill Photo / PDF</h2>
-  <form method="post" action="/scan" enctype="multipart/form-data" class="action-row" style="align-items: flex-end;">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <div class="form-group" style="flex: 1; min-width: 220px;">
-      <label for="bill_image" class="form-label">Bill Image or PDF (JPG, PNG, WEBP, PDF)</label>
-      <input
-        id="bill_image"
-        name="bill_image"
-        type="file"
-        accept="image/*,.pdf,application/pdf"
-        capture="environment"
-        class="form-control"
-        required
-      >
-      <p class="form-hint" style="margin: 0.35rem 0 0;">
-        {% if cloud_enabled and cloud_configured %}
-          Privacy notice: Uploaded bills are sent to the configured cloud vision provider for extraction. You can turn off cloud extraction in <a href="/settings">Business Settings</a>.
-        {% elif not cloud_enabled %}
-          Cloud extraction is turned off in <a href="/settings">Business Settings</a> — using local Tesseract OCR (reduced accuracy on photos/handwriting).
-        {% else %}
-          No cloud vision API key configured — using local Tesseract OCR (reduced accuracy on photos/handwriting).
-        {% endif %}
-      </p>
-    </div>
-    <button type="submit" class="btn">Scan &amp; Extract</button>
-  </form>
+  <h2 class="card-title">Batch Processing Progress</h2>
+  {% with job = batch_job %}
+    {% include "partials/batch_status.html" %}
+  {% endwith %}
 </section>
+{% endif %}
 
 {% if parsed and image_data_uri %}
 <script id="scan-customers-data" type="application/json">{{ customers_json | safe }}</script>
 <script id="scan-lines-data" type="application/json">{{ lines_json | safe }}</script>
+
+{% if duplicate_invoice %}
+  <div class="alert alert-warning" role="alert" style="margin-bottom: 0.65rem;">
+    <strong>Possible Duplicate Detected:</strong>
+    Invoice <a href="/invoices/{{ duplicate_invoice.id }}"><strong>{{ duplicate_invoice.invoice_number }}</strong></a>
+    for {{ duplicate_invoice.customer.name }} (Total {{ duplicate_invoice.total_paise | inr }}) already exists.
+  </div>
+{% endif %}
+
+{% if blocking_reasons %}
+  <div class="alert alert-warning" role="alert" style="margin-bottom: 0.65rem;">
+    <strong>Review required before saving:</strong>
+    <ul style="margin: 0.35rem 0 0 1.2rem; padding: 0;">
+      {% for r in blocking_reasons %}
+        <li>{{ r }}</li>
+      {% endfor %}
+    </ul>
+  </div>
+{% endif %}
 
 {% if parsed.warnings %}
   {% for w in parsed.warnings %}
@@ -65,6 +121,9 @@
           <span class="badge badge-paid">Vision AI: {{ parsed.model_used }}</span>
         {% else %}
           <span class="badge badge-draft">Local Fallback: Tesseract OCR</span>
+        {% endif %}
+        {% if parsed.cache_hit %}
+          <span class="badge badge-draft">Cache Hit</span>
         {% endif %}
         {% if parsed.latency_ms %}
           <span class="badge badge-unpaid">{{ (parsed.latency_ms / 1000) | round(2) }} s</span>
@@ -113,10 +172,20 @@
     <form method="post" action="/invoices" class="form-stack">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="hidden" name="customer_id" :value="customerId">
+      <input type="hidden" name="scan_record_id" value="{{ scan_record_id }}">
+      <input type="hidden" name="direction" :value="direction">
 
-      <div class="form-group">
+      <!-- One-click Direction Switcher -->
+      <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; padding: 0.5rem 0.65rem; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-alt);">
+        <span class="form-hint" style="margin: 0;">Direction: <strong x-text="direction === 'sales' ? 'Sales Invoice (Issued)' : 'Purchase / Expense (Received)'"></strong></span>
+        <button type="button" class="btn btn-secondary btn-sm" @click="direction = (direction === 'sales' ? 'purchase' : 'sales')">
+          Switch to <span x-text="direction === 'sales' ? 'Purchase' : 'Sales'"></span>
+        </button>
+      </div>
+
+      <div class="form-group" {% if uncertain_fields.get('party_name') %}style="padding: 0.45rem; border: 2px solid #f59e0b; border-radius: 8px; background: #fffbeb;"{% endif %}>
         <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
-          <label for="scan-customer" class="form-label">Customer *</label>
+          <label for="scan-customer" class="form-label">Customer / Party *</label>
           <div style="display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap;">
             {% if matched_customer_id %}
               <span class="badge badge-paid" style="font-size: 0.72rem;">
@@ -141,7 +210,7 @@
       </div>
 
       <div class="grid-2">
-        <div class="form-group">
+        <div class="form-group" {% if uncertain_fields.get('bill_number') %}style="padding: 0.45rem; border: 2px solid #f59e0b; border-radius: 8px; background: #fffbeb;"{% endif %}>
           <div style="display: flex; justify-content: space-between; align-items: center;">
             <label for="scan-inv-num" class="form-label">Invoice Number</label>
             {% if parsed.field_confidence.get('bill_number') is not none %}
@@ -150,7 +219,7 @@
           </div>
           <input id="scan-inv-num" name="invoice_number" type="text" class="form-control" value="{{ invoice_number }}" required>
         </div>
-        <div class="form-group">
+        <div class="form-group" {% if uncertain_fields.get('issue_date') %}style="padding: 0.45rem; border: 2px solid #f59e0b; border-radius: 8px; background: #fffbeb;"{% endif %}>
           <div style="display: flex; justify-content: space-between; align-items: center;">
             <label for="scan-issue" class="form-label">Issue Date</label>
             {% if parsed.field_confidence.get('issue_date') is not none %}
@@ -165,7 +234,7 @@
       <input type="hidden" name="discount_rupees" value="{{ '%.2f'|format(parsed.discount or 0.0) }}">
       <input type="hidden" name="notes" value="Created from scanned bill.">
 
-      <div>
+      <div {% if uncertain_fields.get('line_items') or uncertain_fields.get('total') %}style="padding: 0.5rem; border: 2px solid #f59e0b; border-radius: 8px; background: #fffbeb;"{% endif %}>
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
           <label class="form-label" style="margin: 0;">Extracted Line Items</label>
           <button type="button" class="btn btn-secondary btn-sm" @click="addLine()">+ Add Line</button>
@@ -181,7 +250,10 @@
             <div class="form-group" style="margin-bottom: 0.45rem;">
               <div style="display: flex; justify-content: space-between; align-items: center;">
                 <label class="form-label" :for="'s-desc-' + idx">Description</label>
-                <button type="button" class="btn btn-secondary btn-sm" style="padding: 0.1rem 0.45rem; font-size: 0.72rem;" @click="lines.splice(idx, 1)">Remove</button>
+                <div style="display: flex; align-items: center; gap: 0.4rem;">
+                  <span x-show="line.matched_catalogue_name" class="badge badge-paid" style="font-size: 0.7rem;" x-text="'Catalogue: ' + line.matched_catalogue_name"></span>
+                  <button type="button" class="btn btn-secondary btn-sm" style="padding: 0.1rem 0.45rem; font-size: 0.72rem;" @click="lines.splice(idx, 1)">Remove</button>
+                </div>
               </div>
               <input :id="'s-desc-' + idx" name="item_description" type="text" class="form-control" x-model="line.description" required>
               <div style="margin-top: 0.35rem; display: flex; align-items: center; gap: 0.4rem;">
@@ -225,6 +297,48 @@
   </section>
 </div>
 {% endif %}
+
+{% if recent_scans %}
+<section class="card" style="margin-top: 1rem;">
+  <h2 class="card-title">Recent Scans</h2>
+  <div class="table-wrap" style="border: none; box-shadow: none;">
+    <table class="data-table responsive-table">
+      <thead>
+        <tr>
+          <th>File</th>
+          <th>Status</th>
+          <th>Extractor</th>
+          <th class="text-right">Confidence</th>
+          <th>Action</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for sr in recent_scans %}
+        <tr>
+          <td data-label="File">{{ sr.original_filename }}</td>
+          <td data-label="Status">
+            <span class="badge badge-{{ 'paid' if sr.status in ('auto_created', 'reviewed_saved') else ('overdue' if sr.status == 'needs_review' else 'draft') }}">
+              {{ sr.status | replace('_', ' ') }}
+            </span>
+          </td>
+          <td data-label="Extractor">{{ sr.model_used }}{% if sr.cache_hit %} (cached){% endif %}</td>
+          <td data-label="Confidence" class="text-right">{{ (sr.overall_confidence * 100) | round | int }}%</td>
+          <td data-label="Action">
+            {% if sr.invoice_id %}
+              <a href="/invoices/{{ sr.invoice_id }}" class="btn btn-secondary btn-sm">Open Invoice</a>
+            {% elif sr.status == 'needs_review' %}
+              <a href="/scan/review/{{ sr.id }}" class="btn btn-sm">Review</a>
+            {% else %}
+              <a href="/scan/records/{{ sr.id }}/source" target="_blank" class="btn btn-secondary btn-sm">Source</a>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
 {% endblock %}
 
 {% block scripts %}
@@ -234,10 +348,11 @@ function scanInvoiceForm() {
     customers: JSON.parse(document.getElementById("scan-customers-data")?.textContent || "[]"),
     lines: JSON.parse(document.getElementById("scan-lines-data")?.textContent || "[]"),
     customerId: {{ (matched_customer_id or '') | tojson }},
+    direction: {{ (direction or 'purchase') | tojson }},
     quickCustName: {{ (vendor_guess or '') | tojson }},
 
     addLine() {
-      this.lines.push({ description: "", quantity: 1, unit_price: "", tax_rate: {{ user.default_tax_rate }}, category: "" });
+      this.lines.push({ description: "", quantity: 1, unit_price: "", tax_rate: {{ user.default_tax_rate }}, category: "", matched_catalogue_name: "" });
     },
 
     async quickAddCustomer() {

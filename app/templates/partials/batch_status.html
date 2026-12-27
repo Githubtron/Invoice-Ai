@@ -1,0 +1,56 @@
+<div
+  id="batch-status-box"
+  {% if not job.done %}
+    hx-get="/scan/batch/{{ job.job_id }}/status"
+    hx-trigger="every 2s"
+    hx-swap="outerHTML"
+  {% endif %}
+>
+  {% set pct = ((job.completed / job.total) * 100) | round | int if job.total > 0 else 100 %}
+  <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.45rem;">
+    <strong>{{ job.completed }} of {{ job.total }} processed</strong>
+    {% if job.done %}
+      <span class="badge badge-paid">Complete</span>
+    {% else %}
+      <span class="badge badge-unpaid">Processing...</span>
+    {% endif %}
+  </div>
+
+  <div style="height: 10px; border-radius: 999px; background: var(--surface-alt); border: 1px solid var(--border); overflow: hidden; margin-bottom: 0.9rem;">
+    <div style="height: 100%; width: {{ pct }}%; background: var(--primary, #2563eb); transition: width 0.3s ease;"></div>
+  </div>
+
+  <div style="display: flex; flex-direction: column; gap: 0.5rem;">
+    {% for item in job.items %}
+      <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.65rem; flex-wrap: wrap; padding: 0.6rem 0.75rem; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-alt);">
+        <div>
+          <strong>{{ item.filename }}</strong>
+          {% if item.cache_hit %}
+            <span class="badge badge-draft" style="font-size: 0.7rem; margin-left: 0.3rem;">cached</span>
+          {% endif %}
+          {% if item.message %}
+            <div class="form-hint" style="margin: 0.15rem 0 0;">{{ item.message }}</div>
+          {% endif %}
+        </div>
+        <div style="display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap;">
+          {% if item.status == 'created' %}
+            <span class="badge badge-paid">Created (Draft)</span>
+            <a href="/invoices/{{ item.invoice_id }}" class="btn btn-secondary btn-sm">Open {{ item.invoice_number }}</a>
+            <a href="/invoices/{{ item.invoice_id }}/pdf" class="btn btn-secondary btn-sm">PDF</a>
+          {% elif item.status == 'needs_review' %}
+            <span class="badge badge-overdue">Needs Review</span>
+            {% if item.scan_record_id %}
+              <a href="/scan/review/{{ item.scan_record_id }}" class="btn btn-sm">Review</a>
+            {% endif %}
+          {% elif item.status == 'failed' %}
+            <span class="badge badge-overdue">Failed</span>
+          {% elif item.status == 'processing' %}
+            <span class="badge badge-unpaid">Extracting...</span>
+          {% else %}
+            <span class="badge badge-draft">Queued</span>
+          {% endif %}
+        </div>
+      </div>
+    {% endfor %}
+  </div>
+</div>

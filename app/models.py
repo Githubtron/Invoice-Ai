@@ -33,6 +33,7 @@ class User(Base):
     phone: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     default_tax_rate: Mapped[float] = mapped_column(Float, default=18.0, nullable=False)
     allow_cloud_extraction: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    scan_confidence_threshold: Mapped[float] = mapped_column(Float, default=0.80, nullable=False)
     onboarding_done: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
 
@@ -105,6 +106,9 @@ class Invoice(Base):
     share_token: Mapped[Optional[str]] = mapped_column(String(64), unique=True, nullable=True, index=True)
     share_token_expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     is_draft: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    direction: Mapped[str] = mapped_column(String(16), nullable=False, default="sales")  # sales | purchase
+    created_from_scan: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    auto_created: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, default=utcnow, onupdate=utcnow, nullable=False
@@ -118,6 +122,7 @@ class Invoice(Base):
     payment_orders: Mapped[list["PaymentOrder"]] = relationship(
         back_populates="invoice", cascade="all, delete-orphan", order_by="PaymentOrder.created_at.desc()"
     )
+    scan_records: Mapped[list["ScanRecord"]] = relationship(back_populates="invoice")
 
     @property
     def subtotal_paise(self) -> int:
@@ -325,3 +330,55 @@ class LLMLog(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
 
     user: Mapped["User"] = relationship(back_populates="llm_logs")
+
+
+class ScanRecord(Base):
+    """Stores source bill metadata, extraction JSON, confidence, and link to any created invoice."""
+
+    __tablename__ = "scan_records"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    invoice_id: Mapped[Optional[int]] = mapped_column(
+        Integer, ForeignKey("invoices.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    image_hash: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    original_filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    stored_path: Mapped[str] = mapped_column(String(500), nullable=False)
+    content_type: Mapped[str] = mapped_column(String(64), nullable=False, default="image/jpeg")
+    direction: Mapped[str] = mapped_column(String(16), nullable=False, default="purchase")
+    extractor_used: Mapped[str] = mapped_column(String(32), nullable=False, default="tesseract_fallback")
+    model_used: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    cache_hit: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    overall_confidence: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    latency_ms: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    totals_reconciled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    extracted_bill_number: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    extracted_total_paise: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    extraction_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    status: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="needs_review"
+    )  # auto_created | needs_review | reviewed_saved | undone | failed
+    auto_created_customer_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+
+    invoice: Mapped[Optional["Invoice"]] = relationship(back_populates="scan_records")
+
+
+class ScanExtractionCache(Base):
+    """Caches raw bill extraction results keyed by (user_id, image_hash, extractor_mode)."""
+
+    __tablename__ = "scan_extraction_cache"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    image_hash: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    extractor_mode: Mapped[str] = mapped_column(String(16), nullable=False, default="cloud")
+    extractor_used: Mapped[str] = mapped_column(String(32), nullable=False, default="vision_llm")
+    model_used: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    result_json: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)

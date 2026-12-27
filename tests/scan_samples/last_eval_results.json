@@ -1,4 +1,5 @@
 {
+  "threshold": 0.8,
   "phase1_baseline": {
     "n": 6,
     "party_name": [
@@ -29,9 +30,17 @@
       0,
       6
     ],
+    "auto_create_rate": [
+      0,
+      6
+    ],
+    "wrong_auto_create_rate": [
+      0,
+      6
+    ],
     "avg_ms": 1121.5
   },
-  "phase2_fallback": {
+  "phase3_fallback": {
     "summary": {
       "n": 6,
       "party_name": [
@@ -59,10 +68,18 @@
         6
       ],
       "totals_reconciled": [
-        3,
+        1,
         6
       ],
-      "avg_ms": 3745.7
+      "auto_create_rate": [
+        0,
+        6
+      ],
+      "wrong_auto_create_rate": [
+        0,
+        6
+      ],
+      "avg_ms": 3015.4
     },
     "bills": [
       {
@@ -72,29 +89,47 @@
           "gstin": "27AABCS1429B1Z5",
           "bill_number": "SK-2026-108",
           "issue_date": "2026-11-14",
+          "subtotal": 2400.0,
+          "tax": 432.0,
+          "discount": 0.0,
           "total": 2832.0,
           "items": [
             {
               "description": "Basmati Rice 5kg",
               "qty": 2.0,
               "rate": 450.0,
-              "amount": 900.0
+              "amount": 900.0,
+              "confidence": 0.65
             },
             {
               "description": "Sunflower Oil 5L",
               "qty": 1.0,
               "rate": 750.0,
-              "amount": 750.0
+              "amount": 750.0,
+              "confidence": 0.65
             },
             {
               "description": "Toor Dal 2kg",
               "qty": 3.0,
               "rate": 250.0,
-              "amount": 750.0
+              "amount": 750.0,
+              "confidence": 0.65
             }
           ],
+          "field_confidence": {
+            "party_name": 0.65,
+            "gstin": 0.8,
+            "phone": 0.75,
+            "address": 0.5,
+            "bill_number": 0.7,
+            "issue_date": 0.7,
+            "due_date": 0.7,
+            "line_items": 0.65,
+            "total": 0.7
+          },
           "totals_reconciled": true,
-          "latency_ms": 6162.4,
+          "totals_mismatch_note": "",
+          "latency_ms": 3749.5,
           "error": null,
           "model_used": "tesseract+regex"
         },
@@ -107,8 +142,11 @@
           "total": true,
           "items_matched": 3,
           "items_total": 3,
+          "is_fully_correct": true,
           "totals_reconciled": true,
-          "latency_ms": 6162.4,
+          "auto_created": false,
+          "wrong_auto_create": false,
+          "latency_ms": 3749.5,
           "error": null,
           "file": "synthetic/01_clean_printed.png"
         }
@@ -120,23 +158,40 @@
           "gstin": "",
           "bill_number": "MT-2026-441",
           "issue_date": "2026-11-20",
+          "subtotal": 15000.0,
+          "tax": 2700.0,
+          "discount": 0.0,
           "total": 17700.0,
           "items": [
             {
               "description": "Website Mainlenance (Monthly) 72000.00",
               "qty": 1.0,
               "rate": 12000.0,
-              "amount": 12000.0
+              "amount": 12000.0,
+              "confidence": 0.65
             },
             {
               "description": "SSL Certificale Renewal",
               "qty": 3000.0,
               "rate": 3000.0,
-              "amount": 9000000.0
+              "amount": 9000000.0,
+              "confidence": 0.65
             }
           ],
+          "field_confidence": {
+            "party_name": 0.65,
+            "gstin": 0.0,
+            "phone": 0.75,
+            "address": 0.5,
+            "bill_number": 0.7,
+            "issue_date": 0.7,
+            "due_date": 0.0,
+            "line_items": 0.4,
+            "total": 0.45
+          },
           "totals_reconciled": false,
-          "latency_ms": 4242.1,
+          "totals_mismatch_note": "Subtotal mismatch: extracted items sum to \u20b99,012,000.00, but printed subtotal is \u20b915,000.00 (diff \u20b9-8,997,000.00 \u2014 possible missing item).",
+          "latency_ms": 3569.3,
           "error": null,
           "model_used": "tesseract+regex"
         },
@@ -149,8 +204,11 @@
           "total": true,
           "items_matched": 1,
           "items_total": 2,
+          "is_fully_correct": false,
           "totals_reconciled": false,
-          "latency_ms": 4242.1,
+          "auto_created": false,
+          "wrong_auto_create": false,
+          "latency_ms": 3569.3,
           "error": null,
           "file": "synthetic/02_phone_angle.jpg"
         }
@@ -162,10 +220,25 @@
           "gstin": "",
           "bill_number": "",
           "issue_date": "2026-12-27",
+          "subtotal": null,
+          "tax": null,
+          "discount": 0.0,
           "total": null,
           "items": [],
+          "field_confidence": {
+            "party_name": 0.65,
+            "gstin": 0.0,
+            "phone": 0.0,
+            "address": 0.0,
+            "bill_number": 0.0,
+            "issue_date": 0.7,
+            "due_date": 0.0,
+            "line_items": 0.0,
+            "total": 0.0
+          },
           "totals_reconciled": false,
-          "latency_ms": 3703.9,
+          "totals_mismatch_note": "No line items or grand total could be extracted.",
+          "latency_ms": 2964.3,
           "error": null,
           "model_used": "tesseract+regex"
         },
@@ -178,8 +251,11 @@
           "total": false,
           "items_matched": 0,
           "items_total": 3,
+          "is_fully_correct": false,
           "totals_reconciled": false,
-          "latency_ms": 3703.9,
+          "auto_created": false,
+          "wrong_auto_create": false,
+          "latency_ms": 2964.3,
           "error": null,
           "file": "synthetic/03_thermal_receipt.png"
         }
@@ -191,23 +267,40 @@
           "gstin": "24AABPP7410D1Z2",
           "bill_number": "PH/26-27/551",
           "issue_date": "2026-11-10",
+          "subtotal": 5000.0,
+          "tax": 900.0,
+          "discount": 0.0,
           "total": 5900.0,
           "items": [
             {
               "description": "LED Floodlight 50W 9405 850.00 3400.00",
               "qty": 306.0,
               "rate": 306.0,
-              "amount": 4012.0
+              "amount": 4012.0,
+              "confidence": 0.65
             },
             {
               "description": "Copper Cable Roll 8544 1600.00 1600.00",
               "qty": 144.0,
               "rate": 144.0,
-              "amount": 1888.0
+              "amount": 1888.0,
+              "confidence": 0.65
             }
           ],
-          "totals_reconciled": true,
-          "latency_ms": 4310.9,
+          "field_confidence": {
+            "party_name": 0.65,
+            "gstin": 0.8,
+            "phone": 0.75,
+            "address": 0.5,
+            "bill_number": 0.7,
+            "issue_date": 0.7,
+            "due_date": 0.7,
+            "line_items": 0.4,
+            "total": 0.45
+          },
+          "totals_reconciled": false,
+          "totals_mismatch_note": "Line-item math mismatch: Line 1 (LED Floodlight 50W 9405 850.00 3400.00): 306.0 \u00d7 \u20b9306.00 = \u20b993636.00 \u2260 \u20b94012.00; Line 2 (Copper Cable Roll 8544 1600.00 1600.00): 144.0 \u00d7 \u20b9144.00 = \u20b920736.00 \u2260 \u20b91888.00",
+          "latency_ms": 3890.3,
           "error": null,
           "model_used": "tesseract+regex"
         },
@@ -220,8 +313,11 @@
           "total": true,
           "items_matched": 0,
           "items_total": 2,
-          "totals_reconciled": true,
-          "latency_ms": 4310.9,
+          "is_fully_correct": false,
+          "totals_reconciled": false,
+          "auto_created": false,
+          "wrong_auto_create": false,
+          "latency_ms": 3890.3,
           "error": null,
           "file": "synthetic/04_gst_tax_invoice.png"
         }
@@ -233,10 +329,25 @@
           "gstin": "",
           "bill_number": "",
           "issue_date": "2026-11-14",
+          "subtotal": null,
+          "tax": null,
+          "discount": 0.0,
           "total": null,
           "items": [],
+          "field_confidence": {
+            "party_name": 0.65,
+            "gstin": 0.0,
+            "phone": 0.0,
+            "address": 0.0,
+            "bill_number": 0.0,
+            "issue_date": 0.7,
+            "due_date": 0.0,
+            "line_items": 0.0,
+            "total": 0.0
+          },
           "totals_reconciled": false,
-          "latency_ms": 2610.4,
+          "totals_mismatch_note": "No line items or grand total could be extracted.",
+          "latency_ms": 2533.1,
           "error": null,
           "model_used": "tesseract+regex"
         },
@@ -249,8 +360,11 @@
           "total": false,
           "items_matched": 0,
           "items_total": 2,
+          "is_fully_correct": false,
           "totals_reconciled": false,
-          "latency_ms": 2610.4,
+          "auto_created": false,
+          "wrong_auto_create": false,
+          "latency_ms": 2533.1,
           "error": null,
           "file": "synthetic/05_handwritten_bill.jpg"
         }
@@ -262,23 +376,40 @@
           "gstin": "",
           "bill_number": "NL-774",
           "issue_date": "2026-11-22",
+          "subtotal": 7.0,
+          "tax": 1260.0,
+          "discount": 0.0,
           "total": 8260.0,
           "items": [
             {
               "description": "Express Courier BLR-Pune",
               "qty": 2.0,
               "rate": 2000.0,
-              "amount": 4000.0
+              "amount": 4000.0,
+              "confidence": 0.65
             },
             {
               "description": "Packaging Crates Large",
               "qty": 6.0,
               "rate": 500.0,
-              "amount": 3000.0
+              "amount": 3000.0,
+              "confidence": 0.65
             }
           ],
-          "totals_reconciled": true,
-          "latency_ms": 1444.2,
+          "field_confidence": {
+            "party_name": 0.65,
+            "gstin": 0.0,
+            "phone": 0.75,
+            "address": 0.5,
+            "bill_number": 0.7,
+            "issue_date": 0.7,
+            "due_date": 0.0,
+            "line_items": 0.4,
+            "total": 0.45
+          },
+          "totals_reconciled": false,
+          "totals_mismatch_note": "Subtotal mismatch: extracted items sum to \u20b97,000.00, but printed subtotal is \u20b97.00 (diff \u20b9-6,993.00 \u2014 possible missing item).",
+          "latency_ms": 1385.9,
           "error": null,
           "model_used": "tesseract+regex"
         },
@@ -291,15 +422,18 @@
           "total": true,
           "items_matched": 2,
           "items_total": 2,
-          "totals_reconciled": true,
-          "latency_ms": 1444.2,
+          "is_fully_correct": true,
+          "totals_reconciled": false,
+          "auto_created": false,
+          "wrong_auto_create": false,
+          "latency_ms": 1385.9,
           "error": null,
           "file": "synthetic/06_blurry_rotated.jpg"
         }
       }
     ]
   },
-  "phase2_vision_llm": {
+  "phase3_vision_llm": {
     "summary": {
       "n": 6,
       "party_name": [
@@ -315,7 +449,7 @@
         6
       ],
       "issue_date": [
-        6,
+        5,
         6
       ],
       "line_items": [
@@ -330,7 +464,15 @@
         6,
         6
       ],
-      "avg_ms": 3688.2
+      "auto_create_rate": [
+        6,
+        6
+      ],
+      "wrong_auto_create_rate": [
+        1,
+        6
+      ],
+      "avg_ms": 11223.5
     },
     "bills": [
       {
@@ -340,29 +482,47 @@
           "gstin": "27AABCS1429B1Z5",
           "bill_number": "SK-2026-108",
           "issue_date": "2026-11-14",
+          "subtotal": 2400.0,
+          "tax": 432.0,
+          "discount": 0.0,
           "total": 2832.0,
           "items": [
             {
               "description": "Basmati Rice 5kg",
               "qty": 2.0,
               "rate": 450.0,
-              "amount": 900.0
+              "amount": 900.0,
+              "confidence": 1.0
             },
             {
               "description": "Sunflower Oil 5L",
               "qty": 1.0,
               "rate": 750.0,
-              "amount": 750.0
+              "amount": 750.0,
+              "confidence": 1.0
             },
             {
               "description": "Toor Dal 2kg",
               "qty": 3.0,
               "rate": 250.0,
-              "amount": 750.0
+              "amount": 750.0,
+              "confidence": 1.0
             }
           ],
+          "field_confidence": {
+            "party_name": 1.0,
+            "gstin": 1.0,
+            "phone": 1.0,
+            "address": 1.0,
+            "bill_number": 1.0,
+            "issue_date": 1.0,
+            "due_date": 1.0,
+            "line_items": 1.0,
+            "total": 1.0
+          },
           "totals_reconciled": true,
-          "latency_ms": 5660.9,
+          "totals_mismatch_note": "",
+          "latency_ms": 4788.8,
           "error": null,
           "model_used": "groq/qwen/qwen3.8-27b"
         },
@@ -375,8 +535,11 @@
           "total": true,
           "items_matched": 3,
           "items_total": 3,
+          "is_fully_correct": true,
           "totals_reconciled": true,
-          "latency_ms": 5660.9,
+          "auto_created": true,
+          "wrong_auto_create": false,
+          "latency_ms": 4788.8,
           "error": null,
           "file": "synthetic/01_clean_printed.png"
         }
@@ -388,23 +551,40 @@
           "gstin": "27AACMM9812K1Z9",
           "bill_number": "MT-2026-441",
           "issue_date": "2026-11-20",
+          "subtotal": 15000.0,
+          "tax": 2700.0,
+          "discount": 0.0,
           "total": 17700.0,
           "items": [
             {
               "description": "Website Maintenance (Monthly)",
               "qty": 1.0,
               "rate": 12000.0,
-              "amount": 12000.0
+              "amount": 12000.0,
+              "confidence": 0.95
             },
             {
               "description": "SSL Certificate Renewal",
               "qty": 1.0,
               "rate": 3000.0,
-              "amount": 3000.0
+              "amount": 3000.0,
+              "confidence": 0.95
             }
           ],
+          "field_confidence": {
+            "party_name": 1.0,
+            "gstin": 1.0,
+            "phone": 1.0,
+            "address": 1.0,
+            "bill_number": 1.0,
+            "issue_date": 1.0,
+            "due_date": 0.0,
+            "line_items": 0.95,
+            "total": 1.0
+          },
           "totals_reconciled": true,
-          "latency_ms": 4751.6,
+          "totals_mismatch_note": "",
+          "latency_ms": 3930.5,
           "error": null,
           "model_used": "groq/qwen/qwen3.8-27b"
         },
@@ -417,8 +597,11 @@
           "total": true,
           "items_matched": 2,
           "items_total": 2,
+          "is_fully_correct": true,
           "totals_reconciled": true,
-          "latency_ms": 4751.6,
+          "auto_created": true,
+          "wrong_auto_create": false,
+          "latency_ms": 3930.5,
           "error": null,
           "file": "synthetic/02_phone_angle.jpg"
         }
@@ -427,32 +610,50 @@
         "file": "synthetic/03_thermal_receipt.png",
         "pred": {
           "party_name": "ANNAPURNA CAFE & BAKERY",
-          "gstin": "29AAECC4122F2Z8",
+          "gstin": "29AAECA1123F2Z8",
           "bill_number": "POS 8861",
-          "issue_date": "2026-11-18",
+          "issue_date": "2026-01-18",
+          "subtotal": 600.0,
+          "tax": 30.0,
+          "discount": 0.0,
           "total": 630.0,
           "items": [
             {
               "description": "Masala Dosa",
               "qty": 2.0,
               "rate": 90.0,
-              "amount": 180.0
+              "amount": 180.0,
+              "confidence": 0.95
             },
             {
               "description": "Filter Coffee",
               "qty": 4.0,
               "rate": 45.0,
-              "amount": 180.0
+              "amount": 180.0,
+              "confidence": 0.95
             },
             {
               "description": "Veg Puff",
               "qty": 5.0,
               "rate": 48.0,
-              "amount": 240.0
+              "amount": 240.0,
+              "confidence": 0.95
             }
           ],
+          "field_confidence": {
+            "party_name": 1.0,
+            "gstin": 0.95,
+            "phone": 0.0,
+            "address": 0.9,
+            "bill_number": 0.95,
+            "issue_date": 0.95,
+            "due_date": 0.0,
+            "line_items": 0.95,
+            "total": 1.0
+          },
           "totals_reconciled": true,
-          "latency_ms": 3058.4,
+          "totals_mismatch_note": "",
+          "latency_ms": 24241.8,
           "error": null,
           "model_used": "groq/qwen/qwen3.8-27b"
         },
@@ -461,12 +662,15 @@
           "gstin_applicable": true,
           "gstin": false,
           "invoice_number": false,
-          "issue_date": true,
+          "issue_date": false,
           "total": true,
           "items_matched": 2,
           "items_total": 3,
+          "is_fully_correct": false,
           "totals_reconciled": true,
-          "latency_ms": 3058.4,
+          "auto_created": true,
+          "wrong_auto_create": true,
+          "latency_ms": 24241.8,
           "error": null,
           "file": "synthetic/03_thermal_receipt.png"
         }
@@ -478,23 +682,40 @@
           "gstin": "24AABPP7410D1Z2",
           "bill_number": "PH/26-27/551",
           "issue_date": "2026-11-10",
+          "subtotal": 5000.0,
+          "tax": 900.0,
+          "discount": 0.0,
           "total": 5900.0,
           "items": [
             {
               "description": "LED Floodlight 50W",
               "qty": 4.0,
               "rate": 850.0,
-              "amount": 4012.0
+              "amount": 4012.0,
+              "confidence": 1.0
             },
             {
               "description": "Copper Cable Roll",
               "qty": 1.0,
               "rate": 1600.0,
-              "amount": 1888.0
+              "amount": 1888.0,
+              "confidence": 1.0
             }
           ],
+          "field_confidence": {
+            "party_name": 1.0,
+            "gstin": 1.0,
+            "phone": 1.0,
+            "address": 1.0,
+            "bill_number": 1.0,
+            "issue_date": 1.0,
+            "due_date": 1.0,
+            "line_items": 1.0,
+            "total": 1.0
+          },
           "totals_reconciled": true,
-          "latency_ms": 4112.8,
+          "totals_mismatch_note": "",
+          "latency_ms": 23922.8,
           "error": null,
           "model_used": "groq/qwen/qwen3.8-27b"
         },
@@ -507,8 +728,11 @@
           "total": true,
           "items_matched": 2,
           "items_total": 2,
+          "is_fully_correct": true,
           "totals_reconciled": true,
-          "latency_ms": 4112.8,
+          "auto_created": true,
+          "wrong_auto_create": false,
+          "latency_ms": 23922.8,
           "error": null,
           "file": "synthetic/04_gst_tax_invoice.png"
         }
@@ -520,23 +744,40 @@
           "gstin": "",
           "bill_number": "GC-412",
           "issue_date": "2026-11-19",
+          "subtotal": 4500.0,
+          "tax": 0.0,
+          "discount": 0.0,
           "total": 4500.0,
           "items": [
             {
               "description": "Executive Lunch Box",
               "qty": 12.0,
               "rate": 250.0,
-              "amount": 3000.0
+              "amount": 3000.0,
+              "confidence": 0.95
             },
             {
               "description": "Mineral Water Case",
               "qty": 5.0,
               "rate": 300.0,
-              "amount": 1500.0
+              "amount": 1500.0,
+              "confidence": 0.95
             }
           ],
+          "field_confidence": {
+            "party_name": 1.0,
+            "gstin": 0.0,
+            "phone": 0.0,
+            "address": 0.0,
+            "bill_number": 1.0,
+            "issue_date": 1.0,
+            "due_date": 0.0,
+            "line_items": 0.95,
+            "total": 1.0
+          },
           "totals_reconciled": true,
-          "latency_ms": 2557.7,
+          "totals_mismatch_note": "",
+          "latency_ms": 3009.7,
           "error": null,
           "model_used": "groq/qwen/qwen3.8-27b"
         },
@@ -549,8 +790,11 @@
           "total": true,
           "items_matched": 2,
           "items_total": 2,
+          "is_fully_correct": true,
           "totals_reconciled": true,
-          "latency_ms": 2557.7,
+          "auto_created": true,
+          "wrong_auto_create": false,
+          "latency_ms": 3009.7,
           "error": null,
           "file": "synthetic/05_handwritten_bill.jpg"
         }
@@ -562,23 +806,40 @@
           "gstin": "",
           "bill_number": "NL-774",
           "issue_date": "2026-11-22",
+          "subtotal": 7000.0,
+          "tax": 1260.0,
+          "discount": 0.0,
           "total": 8260.0,
           "items": [
             {
               "description": "Express Courier BLR-Pune",
               "qty": 2.0,
               "rate": 2000.0,
-              "amount": 4000.0
+              "amount": 4000.0,
+              "confidence": 0.95
             },
             {
               "description": "Packaging Crates Large",
               "qty": 6.0,
               "rate": 500.0,
-              "amount": 3000.0
+              "amount": 3000.0,
+              "confidence": 0.95
             }
           ],
+          "field_confidence": {
+            "party_name": 1.0,
+            "gstin": 0.0,
+            "phone": 1.0,
+            "address": 1.0,
+            "bill_number": 1.0,
+            "issue_date": 1.0,
+            "due_date": 0.0,
+            "line_items": 0.95,
+            "total": 1.0
+          },
           "totals_reconciled": true,
-          "latency_ms": 1988.0,
+          "totals_mismatch_note": "",
+          "latency_ms": 7447.3,
           "error": null,
           "model_used": "groq/qwen/qwen3.8-27b"
         },
@@ -591,8 +852,11 @@
           "total": true,
           "items_matched": 2,
           "items_total": 2,
+          "is_fully_correct": true,
           "totals_reconciled": true,
-          "latency_ms": 1988.0,
+          "auto_created": true,
+          "wrong_auto_create": false,
+          "latency_ms": 7447.3,
           "error": null,
           "file": "synthetic/06_blurry_rotated.jpg"
         }

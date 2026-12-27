@@ -38,12 +38,15 @@ def live_server():
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
-    for _ in range(40):
+    ready = False
+    for _ in range(160):
         try:
             urllib.request.urlopen(f"{BASE_URL}/health", timeout=1)
+            ready = True
             break
         except Exception:
             time.sleep(0.25)
+    assert ready, f"Live server did not start on {BASE_URL} within 40s"
     yield BASE_URL
     proc.terminate()
     proc.wait()

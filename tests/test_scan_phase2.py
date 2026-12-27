@@ -285,7 +285,7 @@ def test_scan_ui_privacy_toggle_empty_state_customer_match_and_vendor_assets(mon
         matched_res = client.post(
             "/scan",
             data={"csrf_token": csrf},
-            files={"bill_image": ("ok.png", _make_bill_png(), "image/png")},
+            files={"bill_image": ("ok.png", _make_bill_png("SHARMA GSTIN SK-77"), "image/png")},
         )
         assert matched_res.status_code == 200
         assert "Matched by gstin" in matched_res.text

@@ -26,6 +26,7 @@ class Settings:
         "LITELLM_VISION_MODEL",
         os.getenv("LITELLM_MODEL", "groq/qwen/qwen3.8-27b"),
     )
+    litellm_vision_fallback: str = os.getenv("LITELLM_VISION_FALLBACK", "")
     groq_api_key: str = os.getenv("GROQ_API_KEY", "")
 
 

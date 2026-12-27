@@ -7,6 +7,12 @@
     <div style="display: flex; align-items: center; gap: 0.65rem; flex-wrap: wrap;">
       <h1 class="page-title">{{ invoice.invoice_number }}</h1>
       <span class="badge badge-{{ invoice.status }}">{{ invoice.status | replace('_', ' ') }}</span>
+      <span class="badge badge-draft">{{ 'Sales (Issued)' if invoice.direction == 'sales' else 'Purchase (Received)' }}</span>
+      {% if invoice.auto_created %}
+        <span class="badge badge-paid">Auto-created from scan</span>
+      {% elif invoice.created_from_scan %}
+        <span class="badge badge-unpaid">Created from scan</span>
+      {% endif %}
     </div>
     <p class="page-subtitle">
       For <a href="/customers/{{ invoice.customer.id }}"><strong>{{ invoice.customer.name }}</strong></a>
@@ -17,6 +23,12 @@
 
   <div class="action-row">
     <a href="{{ back_url }}" class="btn btn-secondary btn-sm">Back to Invoices</a>
+    <form method="post" action="/invoices/{{ invoice.id }}/toggle-direction">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="btn btn-secondary btn-sm">
+        Switch to {{ 'Purchase' if invoice.direction == 'sales' else 'Sales' }}
+      </button>
+    </form>
     <a href="/invoices/{{ invoice.id }}/edit" class="btn btn-secondary btn-sm">Edit</a>
     <form method="post" action="/invoices/{{ invoice.id }}/duplicate">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -33,6 +45,29 @@
 {% endblock %}
 
 {% block content %}
+{% if scan_record %}
+<div class="alert alert-warning" role="status" style="margin-bottom: 1rem; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.65rem; background: #eff6ff; border-color: #93c5fd; color: #1e3a8a;">
+  <div>
+    <strong>{% if invoice.auto_created %}Auto-created from scan{% else %}Linked scan bill{% endif %}</strong>
+    &middot; Model: <code>{{ scan_record.model_used }}</code>
+    &middot; Confidence: <strong>{{ (scan_record.overall_confidence * 100) | round | int }}%</strong>
+    &middot; {% if scan_record.cache_hit %}Cache hit{% else %}{{ (scan_record.latency_ms / 1000) | round(2) }} s{% endif %}
+    {% if invoice.auto_created and invoice.is_draft %}
+      <div class="form-hint" style="margin: 0.2rem 0 0; color: #1e40af;">Saved safely as a <strong>Draft</strong> — not finalized, emailed, or shared automatically.</div>
+    {% endif %}
+  </div>
+  <div class="action-row">
+    <a href="/scan/records/{{ scan_record.id }}/source" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">View Source Bill</a>
+    {% if invoice.is_draft and invoice.captured_paise == 0 %}
+    <form method="post" action="/scan/records/{{ scan_record.id }}/undo" @submit.prevent="askConfirm('Undo auto-created invoice?', 'Delete draft invoice {{ invoice.invoice_number }} created from this scan?', $el)">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="btn btn-danger btn-sm">Undo</button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
+
 <div class="grid-2" style="margin-bottom: 1rem; align-items: start;">
   <!-- Share & Quick Actions -->
   <section class="card">

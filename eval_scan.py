@@ -1,16 +1,17 @@
 """Evaluate InvoiceAI Scan Bill extraction paths against ground-truth bill datasets.
 
 Usage:
-    python eval_scan.py                 # runs both Vision LLM (if configured) and Tesseract fallback
-    python eval_scan.py --fallback-only # skips cloud Vision LLM calls
-    python eval_scan.py --llm-only      # skips local Tesseract fallback calls
+    python eval_scan.py                  # runs both Vision LLM (if configured) and Tesseract fallback
+    python eval_scan.py --fallback-only  # skips cloud Vision LLM calls
+    python eval_scan.py --llm-only       # skips local Tesseract fallback calls
+    python eval_scan.py --threshold 0.85 # override auto-create confidence threshold
 """
 
 import argparse
 import json
-import os
 import re
 import sys
+import time
 from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
@@ -30,9 +31,11 @@ from app.services.bill_extractor import (
 )
 from app.services.customer_matcher import name_similarity, normalize_gstin
 from app.services.ocr_service import load_document_pages
+from app.services.scan_automation import evaluate_auto_create
 
 SAMPLES_ROOT = ROOT / "tests" / "scan_samples"
 BASELINE_PATH = SAMPLES_ROOT / "baseline_phase1.json"
+THRESHOLDS = (0.70, 0.75, 0.80, 0.85, 0.90, 0.95)
 
 
 def _norm_inv(val: str | None) -> str:
@@ -51,7 +54,7 @@ def _match_party(pred: str, gt: str) -> bool:
 
 def _match_gstin(pred: str, gt: str) -> bool:
     if not gt:
-        return True  # not applicable when absent in GT
+        return True
     return normalize_gstin(pred) == normalize_gstin(gt)
 
 
@@ -81,7 +84,6 @@ def _match_total(pred: float | None, gt: float | None) -> bool:
 
 
 def _line_item_score(pred_items: list[dict], gt_items: list[dict]) -> tuple[int, int]:
-    """Return (matched_gt_items, total_gt_items) checking description similarity + rate/qty match."""
     if not gt_items:
         return (0, 0)
     used: set[int] = set()
@@ -106,18 +108,38 @@ def _line_item_score(pred_items: list[dict], gt_items: list[dict]) -> tuple[int,
     return matched, len(gt_items)
 
 
-def _score_record(pred: dict[str, Any], gt: dict[str, Any]) -> dict[str, Any]:
+def _score_record(
+    pred: dict[str, Any],
+    gt: dict[str, Any],
+    *,
+    result_obj: BillExtractionResult | None = None,
+    threshold: float = 0.80,
+) -> dict[str, Any]:
     it_hit, it_tot = _line_item_score(pred.get("items", []), gt.get("items", []))
+    party_ok = _match_party(pred.get("party_name", ""), gt.get("party_name", ""))
+    date_ok = _match_date(pred.get("issue_date", ""), gt.get("issue_date", ""))
+    total_ok = _match_total(pred.get("total"), gt.get("total"))
+    all_items_ok = it_hit == it_tot
+    is_fully_correct = party_ok and date_ok and total_ok and all_items_ok
+
+    auto_created = False
+    if result_obj is not None:
+        auto_created, _, _ = evaluate_auto_create(result_obj, threshold=threshold)
+    wrong_auto = auto_created and (not is_fully_correct)
+
     return {
-        "party_name": _match_party(pred.get("party_name", ""), gt.get("party_name", "")),
+        "party_name": party_ok,
         "gstin_applicable": bool(gt.get("gstin")),
         "gstin": _match_gstin(pred.get("gstin", ""), gt.get("gstin", "")),
         "invoice_number": _match_inv_num(pred.get("bill_number", ""), gt.get("invoice_number", "")),
-        "issue_date": _match_date(pred.get("issue_date", ""), gt.get("issue_date", "")),
-        "total": _match_total(pred.get("total"), gt.get("total")),
+        "issue_date": date_ok,
+        "total": total_ok,
         "items_matched": it_hit,
         "items_total": it_tot,
+        "is_fully_correct": is_fully_correct,
         "totals_reconciled": bool(pred.get("totals_reconciled", False)),
+        "auto_created": auto_created,
+        "wrong_auto_create": wrong_auto,
         "latency_ms": float(pred.get("latency_ms", 0.0)),
         "error": pred.get("error"),
     }
@@ -130,6 +152,8 @@ def _aggregate(scores: list[dict[str, Any]]) -> dict[str, Any]:
     gstin_scores = [s for s in scores if s["gstin_applicable"]]
     it_matched = sum(s["items_matched"] for s in scores)
     it_total = sum(s["items_total"] for s in scores)
+    auto_n = sum(s["auto_created"] for s in scores)
+    wrong_auto_n = sum(s["wrong_auto_create"] for s in scores)
     return {
         "n": n,
         "party_name": (sum(s["party_name"] for s in scores), n),
@@ -139,6 +163,8 @@ def _aggregate(scores: list[dict[str, Any]]) -> dict[str, Any]:
         "line_items": (it_matched, it_total),
         "total": (sum(s["total"] for s in scores), n),
         "totals_reconciled": (sum(s["totals_reconciled"] for s in scores), n),
+        "auto_create_rate": (auto_n, n),
+        "wrong_auto_create_rate": (wrong_auto_n, n),
         "avg_ms": round(sum(s["latency_ms"] for s in scores) / n, 1),
     }
 
@@ -177,7 +203,7 @@ def _load_phase1_baseline(valid_files: set[str]) -> tuple[dict[str, Any], list[d
         p = b["parsed"]
         pred = {
             "party_name": p.get("vendor", ""),
-            "gstin": "",  # Phase 1 did not extract GSTIN
+            "gstin": "",
             "bill_number": p.get("invoice_number", ""),
             "issue_date": p.get("issue_date", ""),
             "total": (p.get("total_paise", 0) / 100.0) if p.get("total_paise") else None,
@@ -205,22 +231,54 @@ def _result_to_pred(res: BillExtractionResult) -> dict[str, Any]:
         "gstin": res.gstin,
         "bill_number": res.bill_number,
         "issue_date": res.issue_date or "",
+        "subtotal": res.subtotal,
+        "tax": res.tax,
+        "discount": res.discount,
         "total": res.total,
         "items": [
-            {"description": it.description, "qty": it.qty, "rate": it.rate, "amount": it.amount}
+            {"description": it.description, "qty": it.qty, "rate": it.rate, "amount": it.amount, "confidence": it.confidence}
             for it in res.line_items
         ],
+        "field_confidence": res.field_confidence,
         "totals_reconciled": res.totals_reconciled,
+        "totals_mismatch_note": res.totals_mismatch_note,
         "latency_ms": res.latency_ms,
         "error": None,
         "model_used": res.model_used,
     }
 
 
+def _print_threshold_tuning(label: str, items: list[tuple[BillExtractionResult | None, dict[str, Any]]]) -> None:
+    if not items:
+        return
+    print(f"\n### Confidence Threshold Tuning — {label} ({len(items)} bills)\n")
+    print("| Threshold | Auto-Created | Wrong Auto-Creates | Sent to Review |")
+    print("|---:|---:|---:|---:|")
+    n = len(items)
+    for t in THRESHOLDS:
+        auto_c = 0
+        wrong_c = 0
+        for res_obj, sc in items:
+            if res_obj is None:
+                continue
+            can_auto, _, _ = evaluate_auto_create(res_obj, threshold=t)
+            if can_auto:
+                auto_c += 1
+                if not sc["is_fully_correct"]:
+                    wrong_c += 1
+        review_c = n - auto_c
+        print(
+            f"| {t:.2f} | {auto_c}/{n} ({auto_c / n * 100:.1f}%) "
+            f"| {wrong_c}/{n} ({wrong_c / n * 100:.1f}%) "
+            f"| {review_c}/{n} ({review_c / n * 100:.1f}%) |"
+        )
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--fallback-only", action="store_true")
     parser.add_argument("--llm-only", action="store_true")
+    parser.add_argument("--threshold", type=float, default=0.80)
     args = parser.parse_args()
 
     samples = _load_samples()
@@ -228,41 +286,47 @@ def main():
         print("No sample bills found under tests/scan_samples/.")
         return
 
-    print(f"Discovered {len(samples)} sample bills:")
+    real_count = sum(1 for s, _, _ in samples if s == "real")
+    print(f"Discovered {len(samples)} sample bills ({len(samples) - real_count} synthetic, {real_count} real):")
     for subset, fp, gt in samples:
         print(f"  - [{subset}] {fp.name}: {gt.get('type', '')}")
+    if real_count == 0:
+        print("  (No real bills found in tests/scan_samples/real/ yet — add real phone photos + ground_truth.json to tune threshold on real data.)")
 
     syn_files = {fp.name for subset, fp, _ in samples if subset == "synthetic"}
     base_agg, _ = _load_phase1_baseline(syn_files)
 
-    fb_scores, fb_rows = [], []
-    llm_scores, llm_rows = [], []
+    fb_scores, fb_rows, fb_tune = [], [], []
+    llm_scores, llm_rows, llm_tune = [], [], []
+    llm_real_tune = []
 
     if not args.llm_only:
         print("\nRunning Tesseract + OpenCV + upgraded regex fallback...")
         for subset, fp, gt in samples:
             raw_bytes = fp.read_bytes()
+            res_obj = None
             try:
-                res = extract_bill_with_fallback(raw_bytes, default_tax_rate=18.0)
-                pred = _result_to_pred(res)
+                res_obj = extract_bill_with_fallback(raw_bytes, default_tax_rate=18.0)
+                pred = _result_to_pred(res_obj)
             except Exception as exc:
                 pred = {"error": f"{type(exc).__name__}: {exc}", "items": [], "latency_ms": 0.0}
-            sc = _score_record(pred, gt)
+            sc = _score_record(pred, gt, result_obj=res_obj, threshold=args.threshold)
             sc["file"] = f"{subset}/{fp.name}"
             fb_scores.append(sc)
             fb_rows.append({"file": f"{subset}/{fp.name}", "pred": pred, "score": sc})
+            fb_tune.append((res_obj, sc))
 
     if not args.fallback_only and is_vision_llm_configured():
-        import time as _time
-        print("\nRunning Vision LLM extractor via LiteLLM (pacing requests for free-tier TPM limits)...")
+        print("\nRunning Vision LLM extractor via LiteLLM (with rate-limit pacing)...")
         for idx, (subset, fp, gt) in enumerate(samples):
             raw_bytes = fp.read_bytes()
+            res_obj = None
             pred = None
             for attempt in range(3):
                 try:
                     pages = load_document_pages(raw_bytes, max_pages=5)
-                    res = extract_bill_with_vision_llm(pages, default_tax_rate=18.0)
-                    pred = _result_to_pred(res)
+                    res_obj = extract_bill_with_vision_llm(pages, default_tax_rate=18.0)
+                    pred = _result_to_pred(res_obj)
                     break
                 except Exception as exc:
                     msg = str(exc)
@@ -270,25 +334,27 @@ def main():
                     if ("rate_limit" in msg.lower() or "429" in msg) and attempt < 2:
                         wait_s = min(65.0, float(m_wait.group(1)) + 2.0) if m_wait else 25.0
                         print(f"  [rate limit] waiting {wait_s:.1f}s before retrying {fp.name}...")
-                        _time.sleep(wait_s)
+                        time.sleep(wait_s)
                         continue
                     pred = {"error": f"{type(exc).__name__}: {exc}", "items": [], "latency_ms": 0.0}
                     break
-            sc = _score_record(pred, gt)
+            sc = _score_record(pred, gt, result_obj=res_obj, threshold=args.threshold)
             sc["file"] = f"{subset}/{fp.name}"
             llm_scores.append(sc)
             llm_rows.append({"file": f"{subset}/{fp.name}", "pred": pred, "score": sc})
+            llm_tune.append((res_obj, sc))
+            if subset == "real":
+                llm_real_tune.append((res_obj, sc))
             if idx < len(samples) - 1:
-                _time.sleep(4.0)
+                time.sleep(4.0)
     elif not args.fallback_only:
         print("\nSkipping Vision LLM: no GROQ_API_KEY / VISION_API_KEY configured.")
 
     fb_agg = _aggregate(fb_scores)
     llm_agg = _aggregate(llm_scores)
 
-    # Summary Markdown Table (paste-ready for report)
-    print("\n## Scan Bill Evaluation Summary (Before vs After)\n")
-    print("| Metric | Phase 1 Baseline (synthetic 6) | Phase 2 Fallback (Tesseract + OpenCV + Regex) | Phase 2 Vision LLM |")
+    print(f"\n## Scan Bill Evaluation Summary (Threshold = {args.threshold:.2f})\n")
+    print("| Metric | Phase 1 Baseline (synthetic 6) | Phase 3 Fallback (Tesseract + OpenCV + Regex) | Phase 3 Vision LLM |")
     print("|---|---:|---:|---:|")
     metrics = [
         ("Party Name Accuracy", "party_name"),
@@ -298,6 +364,8 @@ def main():
         ("Line-Item Accuracy (exact desc+qty+rate)", "line_items"),
         ("Grand Total Accuracy (±₹1)", "total"),
         ("Totals Reconciled Rate", "totals_reconciled"),
+        ("Auto-Create Rate (Draft)", "auto_create_rate"),
+        ("Wrong Auto-Create Rate", "wrong_auto_create_rate"),
     ]
     for label, key in metrics:
         b_str = _fmt_ratio(base_agg.get(key)) if base_agg else "N/A"
@@ -309,18 +377,18 @@ def main():
     l_ms = f"{llm_agg['avg_ms']:.0f} ms" if llm_agg else "Skipped"
     print(f"| Avg Time per Bill | {b_ms} | {f_ms} | {l_ms} |")
 
-    # Per-bill breakdown
-    for title, rows in (("Phase 2 Fallback — Per-Bill", fb_rows), ("Phase 2 Vision LLM — Per-Bill", llm_rows)):
+    for title, rows in (("Phase 3 Fallback — Per-Bill", fb_rows), ("Phase 3 Vision LLM — Per-Bill", llm_rows)):
         if not rows:
             continue
         print(f"\n### {title}\n")
-        print("| Bill | Party | GSTIN | Bill # | Date | Items | Total | Reconciled | Time | Notes |")
-        print("|---|---|---|---|---|---:|---|---|---:|---|")
+        print("| Bill | Party | GSTIN | Bill # | Date | Items | Total | Reconciled | Auto-Create | Time | Notes |")
+        print("|---|---|---|---|---|---:|---|---|---|---:|---|")
         for r in rows:
             s = r["score"]
             p = r["pred"]
-            note = p.get("error") or ""
+            note = p.get("error") or p.get("totals_mismatch_note") or ""
             gst_cell = "N/A" if not s["gstin_applicable"] else ("✓" if s["gstin"] else "✗")
+            auto_cell = "WRONG" if s["wrong_auto_create"] else ("✓" if s["auto_created"] else "Review")
             print(
                 f"| `{r['file']}` "
                 f"| {'✓' if s['party_name'] else '✗'} "
@@ -330,18 +398,23 @@ def main():
                 f"| {s['items_matched']}/{s['items_total']} "
                 f"| {'✓' if s['total'] else '✗'} "
                 f"| {'✓' if s['totals_reconciled'] else '✗'} "
+                f"| {auto_cell} "
                 f"| {s['latency_ms']:.0f} ms "
                 f"| {note[:60]} |"
             )
 
-    # Save machine-readable JSON
+    _print_threshold_tuning("Vision LLM (All Samples)", llm_tune)
+    if llm_real_tune:
+        _print_threshold_tuning("Vision LLM (Real Phone Photos Only)", llm_real_tune)
+
     out_json = SAMPLES_ROOT / "last_eval_results.json"
     out_json.write_text(
         json.dumps(
             {
+                "threshold": args.threshold,
                 "phase1_baseline": base_agg,
-                "phase2_fallback": {"summary": fb_agg, "bills": fb_rows},
-                "phase2_vision_llm": {"summary": llm_agg, "bills": llm_rows},
+                "phase3_fallback": {"summary": fb_agg, "bills": fb_rows},
+                "phase3_vision_llm": {"summary": llm_agg, "bills": llm_rows},
             },
             indent=2,
             default=str,

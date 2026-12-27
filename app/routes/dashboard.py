@@ -170,6 +170,7 @@ def settings_save(
     address: str = Form(""),
     default_tax_rate: float = Form(18.0),
     allow_cloud_extraction: bool = Form(False),
+    scan_confidence_threshold: float = Form(0.80),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -181,6 +182,7 @@ def settings_save(
     user.address = address.strip() or None
     user.default_tax_rate = max(0.0, min(100.0, float(default_tax_rate)))
     user.allow_cloud_extraction = bool(allow_cloud_extraction)
+    user.scan_confidence_threshold = round(max(0.50, min(0.99, float(scan_confidence_threshold))), 2)
     db.commit()
 
     resp = RedirectResponse(url="/dashboard", status_code=303)

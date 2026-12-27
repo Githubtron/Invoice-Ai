@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.auth import add_flash, get_current_user, require_csrf
 from app.database import get_db
 from app.mockpay.provider import MockPayProvider
-from app.models import Customer, Invoice, Item, PaymentAttempt, PaymentOrder, User
+from app.models import Customer, Invoice, Item, PaymentAttempt, PaymentOrder, ScanRecord, User
 from app.routes.dashboard import render_app_page
 from app.services.invoice_service import (
     build_invoice_items_from_lists,
@@ -332,6 +332,9 @@ async def create_invoice(
     discount_paise = parse_rupees_to_paise(str(form.get("discount_rupees", "0")))
     notes = str(form.get("notes", "")).strip() or None
     action = str(form.get("action", "publish")).strip()
+    scan_record_raw = str(form.get("scan_record_id", "")).strip()
+    direction_raw = str(form.get("direction", "sales")).strip().lower()
+    direction = direction_raw if direction_raw in ("sales", "purchase") else "sales"
 
     descriptions = [str(x) for x in form.getlist("item_description")]
     quantities = [str(x) for x in form.getlist("item_quantity")]
@@ -386,10 +389,22 @@ async def create_invoice(
     inv.due_date = due_d
     inv.discount_paise = discount_paise
     inv.notes = notes
+    inv.direction = direction
     inv.is_draft = action == "draft"
     inv.items.clear()
     for ln in items:
         inv.items.append(ln)
+
+    db.flush()
+    if scan_record_raw.isdigit():
+        sr = db.scalar(
+            select(ScanRecord).where(ScanRecord.id == int(scan_record_raw), ScanRecord.user_id == user.id)
+        )
+        if sr:
+            inv.created_from_scan = True
+            sr.invoice_id = inv.id
+            sr.direction = direction
+            sr.status = "reviewed_saved"
 
     db.commit()
     db.refresh(inv)
@@ -499,6 +514,12 @@ def invoice_detail(
             attempts.append(attempt)
     attempts.sort(key=lambda a: a.created_at, reverse=True)
 
+    scan_record = db.scalar(
+        select(ScanRecord)
+        .where(ScanRecord.invoice_id == inv.id, ScanRecord.user_id == user.id)
+        .order_by(ScanRecord.id.desc())
+    )
+
     return render_app_page(
         request,
         "invoices/detail.html",
@@ -512,11 +533,37 @@ def invoice_detail(
             ],
             "invoice": inv,
             "attempts": attempts,
+            "scan_record": scan_record,
             "back_url": back_url,
             "pay_url": pay_url,
             "wa_link": wa_link,
         },
     )
+
+
+@router.post("/{invoice_id}/toggle-direction", dependencies=[Depends(require_csrf)])
+def toggle_invoice_direction(
+    invoice_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    inv = _get_user_invoice(db, user.id, invoice_id)
+    if not inv:
+        return RedirectResponse(url="/invoices", status_code=303)
+    inv.direction = "purchase" if inv.direction == "sales" else "sales"
+    sr = db.scalar(
+        select(ScanRecord).where(ScanRecord.invoice_id == inv.id, ScanRecord.user_id == user.id)
+    )
+    if sr:
+        sr.direction = inv.direction
+    db.commit()
+    resp = RedirectResponse(url=f"/invoices/{inv.id}", status_code=303)
+    add_flash(
+        resp,
+        f"Switched {inv.invoice_number} to {'Sales (Issued)' if inv.direction == 'sales' else 'Purchase (Received)'}.",
+        "info",
+    )
+    return resp
 
 
 @router.get("/{invoice_id}/edit", response_class=HTMLResponse)

@@ -1,6 +1,7 @@
-"""Vision-LLM bill extractor (via LiteLLM) with Pydantic validation, reconciliation, and Tesseract fallback."""
+"""Vision-LLM bill extractor (via LiteLLM) with Pydantic validation, strict reconciliation, cache, and fallback chain."""
 
 import base64
+import hashlib
 import json
 import os
 import re
@@ -13,8 +14,11 @@ import litellm
 from dotenv import load_dotenv
 from PIL import Image
 from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.models import ScanExtractionCache
 from app.services.ocr_service import (
     extract_text_from_image,
     load_document_pages,
@@ -27,10 +31,12 @@ Read the bill image(s) carefully and return ONLY a single valid JSON object (no 
 
 Use this exact JSON schema:
 {
-  "party_name": "Seller/vendor business name (the issuer of the bill, NOT 'Bill To' unless it's clearly the only name)",
+  "party_name": "Seller/vendor business name (the issuer printed at the top of the bill)",
   "gstin": "15-character seller GSTIN uppercase, or empty string if absent",
   "phone": "Seller phone number (digits/string), or empty string",
   "address": "Seller address, or empty string",
+  "buyer_name": "Buyer / Bill To business name if printed, else empty string",
+  "buyer_gstin": "15-character buyer GSTIN uppercase if printed, else empty string",
   "bill_number": "Exact invoice/bill number (e.g. SK-2026-108, PH/26-27/551), or empty string",
   "issue_date": "YYYY-MM-DD or null",
   "due_date": "YYYY-MM-DD or null",
@@ -64,8 +70,10 @@ Use this exact JSON schema:
 Rules:
 - Convert Indian dates (DD/MM/YYYY, DD-MM-YYYY, DD/MM/YY, DD Mon YYYY) to YYYY-MM-DD.
 - All monetary values must be plain numbers (no Rs, ₹, INR, or commas).
+- Double-check every line item's qty, rate, and line amount carefully (e.g. 6 x 40 = 240, not 5 x 48).
 - For multi-column GST tables with CGST + SGST (e.g. 9% + 9%), set gst_percent to their sum (18.0) and tax to the total tax amount (CGST + SGST + IGST).
-- For handwritten or blurry bills, still extract your best reading and lower the confidence score for uncertain fields (0.0 to 1.0).
+- Always extract printed subtotal when visible on the bill.
+- For handwritten, faded thermal, or blurry bills, still extract your best reading and lower the confidence score for uncertain fields (0.0 to 1.0).
 - If a field is not visible on the bill, use "" for strings, null for dates/missing totals, 0.0 for discount, and confidence 0.0.
 - Do NOT invent items or copy Subtotal into total — always use Grand Total / Net Payable for total.
 """
@@ -102,6 +110,8 @@ class BillExtractionResult(BaseModel):
     gstin: str = ""
     phone: str = ""
     address: str = ""
+    buyer_name: str = ""
+    buyer_gstin: str = ""
     bill_number: str = ""
     issue_date: Optional[str] = None
     due_date: Optional[str] = None
@@ -113,14 +123,20 @@ class BillExtractionResult(BaseModel):
     field_confidence: dict[str, float] = Field(default_factory=dict)
     totals_reconciled: bool = False
     totals_mismatch_note: str = ""
+    direction: Literal["sales", "purchase"] = "purchase"
     extractor_used: Literal["vision_llm", "tesseract_fallback"] = "tesseract_fallback"
     model_used: str = ""
+    cache_hit: bool = False
+    image_hash: str = ""
     latency_ms: float = 0.0
     page_count: int = 1
     warnings: list[str] = Field(default_factory=list)
     raw_text: str = ""
 
-    @field_validator("party_name", "gstin", "phone", "address", "bill_number", mode="before")
+    @field_validator(
+        "party_name", "gstin", "phone", "address", "buyer_name", "buyer_gstin", "bill_number",
+        mode="before",
+    )
     @classmethod
     def _coerce_str(cls, v):
         return "" if v is None else str(v).strip()
@@ -179,6 +195,8 @@ class BillExtractionResult(BaseModel):
             "gstin": self.gstin,
             "phone": self.phone,
             "address": self.address,
+            "buyer_name": self.buyer_name,
+            "buyer_gstin": self.buyer_gstin,
             "invoice_number": self.bill_number,
             "issue_date": self.issue_date or "",
             "due_date": self.due_date or "",
@@ -191,8 +209,11 @@ class BillExtractionResult(BaseModel):
             "field_confidence": self.field_confidence,
             "totals_reconciled": self.totals_reconciled,
             "totals_mismatch_note": self.totals_mismatch_note,
+            "direction": self.direction,
             "extractor_used": self.extractor_used,
             "model_used": self.model_used,
+            "cache_hit": self.cache_hit,
+            "image_hash": self.image_hash,
             "latency_ms": self.latency_ms,
             "page_count": self.page_count,
             "warnings": self.warnings,
@@ -200,8 +221,17 @@ class BillExtractionResult(BaseModel):
         }
 
 
+def compute_image_hash(file_bytes: bytes) -> str:
+    return hashlib.sha256(file_bytes).hexdigest()
+
+
 def reconcile_totals(result: BillExtractionResult, tolerance_rupees: float = 1.0) -> BillExtractionResult:
-    """Validate that line items + tax - discount == total within tolerance (default ₹1.00)."""
+    """Strictly validate per-line math, printed subtotal (if present), and grand total (±₹1.00)."""
+    # Clear any prior reconciliation note so repeated calls stay idempotent
+    if result.totals_mismatch_note and result.totals_mismatch_note in result.warnings:
+        result.warnings = [w for w in result.warnings if w != result.totals_mismatch_note]
+    result.totals_mismatch_note = ""
+
     base_sum = sum(it.qty * it.rate for it in result.line_items)
     amt_sum = sum(it.amount for it in result.line_items)
     tax_val = (
@@ -221,33 +251,82 @@ def reconcile_totals(result: BillExtractionResult, tolerance_rupees: float = 1.0
 
     if total_val is None or total_val <= 0:
         result.totals_reconciled = False
-        result.totals_mismatch_note = f"Grand total missing (line items sum to ₹{base_sum:,.2f} + tax ₹{tax_val:,.2f})."
+        result.totals_mismatch_note = (
+            f"Grand total missing (line items sum to ₹{base_sum:,.2f} + tax ₹{tax_val:,.2f})."
+        )
         result.field_confidence["total"] = 0.0
         result.warnings.append(result.totals_mismatch_note)
         return result
 
     if not result.line_items:
         result.totals_reconciled = False
-        result.totals_mismatch_note = f"No line items extracted to reconcile against grand total ₹{total_val:,.2f}."
+        result.totals_mismatch_note = (
+            f"No line items extracted to reconcile against grand total ₹{total_val:,.2f}."
+        )
         result.field_confidence["line_items"] = 0.0
         result.warnings.append(result.totals_mismatch_note)
         return result
 
+    # 1. Per-line arithmetic check: qty * rate == amount (tax-excl OR tax-incl)
+    line_issues: list[str] = []
+    for idx, it in enumerate(result.line_items, start=1):
+        if it.amount and it.amount > 0:
+            excl = it.qty * it.rate
+            incl = excl * (1.0 + (it.gst_percent or 0.0) / 100.0)
+            tol = max(tolerance_rupees, 0.01 * it.amount)
+            if abs(excl - it.amount) > tol and abs(incl - it.amount) > tol:
+                line_issues.append(
+                    f"Line {idx} ({it.description or 'item'}): {it.qty} × ₹{it.rate:.2f} = ₹{excl:.2f} ≠ ₹{it.amount:.2f}"
+                )
+    if line_issues:
+        result.totals_reconciled = False
+        result.totals_mismatch_note = "Line-item math mismatch: " + "; ".join(line_issues)
+        result.warnings.append(result.totals_mismatch_note)
+        result.field_confidence["line_items"] = min(result.field_confidence.get("line_items", 0.5), 0.40)
+        result.field_confidence["total"] = min(result.field_confidence.get("total", 0.5), 0.45)
+        return result
+
+    # 2. Printed subtotal check (CRITICAL: prevents missing line items from ever passing!)
+    if result.subtotal is not None and result.subtotal > 0:
+        subtotal_ok = abs(base_sum - result.subtotal) <= tolerance_rupees
+        total_from_subtotal_ok = abs((result.subtotal + tax_val - disc_val) - total_val) <= tolerance_rupees
+        if not subtotal_ok:
+            result.totals_reconciled = False
+            diff = result.subtotal - base_sum
+            result.totals_mismatch_note = (
+                f"Subtotal mismatch: extracted items sum to ₹{base_sum:,.2f}, "
+                f"but printed subtotal is ₹{result.subtotal:,.2f} (diff ₹{diff:+,.2f} — possible missing item)."
+            )
+            result.warnings.append(result.totals_mismatch_note)
+            result.field_confidence["line_items"] = min(result.field_confidence.get("line_items", 0.5), 0.40)
+            result.field_confidence["total"] = min(result.field_confidence.get("total", 0.5), 0.45)
+            return result
+        if not total_from_subtotal_ok:
+            result.totals_reconciled = False
+            expected = result.subtotal + tax_val - disc_val
+            diff = total_val - expected
+            result.totals_mismatch_note = (
+                f"Totals mismatch: printed subtotal (₹{result.subtotal:,.2f}) + tax (₹{tax_val:,.2f}) - "
+                f"discount (₹{disc_val:,.2f}) = ₹{expected:,.2f}, "
+                f"but printed total is ₹{total_val:,.2f} (diff ₹{diff:+,.2f})."
+            )
+            result.warnings.append(result.totals_mismatch_note)
+            result.field_confidence["total"] = min(result.field_confidence.get("total", 0.5), 0.40)
+            result.field_confidence["line_items"] = min(result.field_confidence.get("line_items", 0.5), 0.45)
+            return result
+        result.totals_reconciled = True
+        return result
+
+    # 3. No printed subtotal: verify base_sum + tax - discount == total (or tax-inclusive line amounts)
     expected_from_base = base_sum + tax_val - disc_val
-    # Some bills store tax-inclusive amount on each line item
+    all_have_amount = all(it.amount > 0 for it in result.line_items)
     expected_from_amt_incl = amt_sum - disc_val
-    expected_from_amt_excl = amt_sum + tax_val - disc_val
 
-    matched = (
-        abs(expected_from_base - total_val) <= tolerance_rupees
-        or (amt_sum > 0 and abs(expected_from_amt_incl - total_val) <= tolerance_rupees)
-        or (amt_sum > 0 and abs(expected_from_amt_excl - total_val) <= tolerance_rupees)
+    matched = abs(expected_from_base - total_val) <= tolerance_rupees or (
+        all_have_amount and abs(expected_from_amt_incl - total_val) <= tolerance_rupees
     )
-
     if matched:
         result.totals_reconciled = True
-        result.totals_mismatch_note = ""
-        # Fill subtotal if missing
         if result.subtotal is None and base_sum > 0:
             result.subtotal = round(base_sum, 2)
     else:
@@ -279,21 +358,34 @@ def _strip_json_response(text: str) -> str:
     return cleaned
 
 
-def _get_vision_config() -> tuple[str, str]:
+def _get_vision_config() -> tuple[str, str, str]:
     if "PYTEST_CURRENT_TEST" not in os.environ:
         load_dotenv(override=True)
-    model = (
+    primary = (
         os.getenv("LITELLM_VISION_MODEL", "").strip()
         or os.getenv("LITELLM_MODEL", "").strip()
         or settings.litellm_vision_model
     )
+    secondary = os.getenv("LITELLM_VISION_FALLBACK", settings.litellm_vision_fallback).strip()
     api_key = os.getenv("VISION_API_KEY", "").strip() or os.getenv("GROQ_API_KEY", "").strip()
-    return model, api_key
+    return primary, secondary, api_key
 
 
 def is_vision_llm_configured() -> bool:
-    _model, api_key = _get_vision_config()
+    _primary, _secondary, api_key = _get_vision_config()
     return bool(api_key)
+
+
+def _is_rate_limit_error(exc: Exception) -> bool:
+    msg = str(exc).lower()
+    return "rate_limit" in msg or "ratelimit" in msg or "429" in msg or "too many requests" in msg
+
+
+def _extract_retry_after_seconds(exc: Exception, default_wait: float = 10.0) -> float:
+    m = re.search(r"try again in ([0-9.]+)s", str(exc), re.IGNORECASE)
+    if m:
+        return min(65.0, max(1.0, float(m.group(1)) + 1.5))
+    return default_wait
 
 
 def extract_bill_with_vision_llm(
@@ -302,11 +394,14 @@ def extract_bill_with_vision_llm(
     default_tax_rate: float = 18.0,
     model: str | None = None,
     api_key: str | None = None,
+    sleep_fn: Callable[[float], None] | None = None,
+    max_rate_limit_retries: int = 1,
 ) -> BillExtractionResult:
-    """Send preprocessed page image(s) to the configured vision LLM and validate strict JSON output."""
-    cfg_model, cfg_key = _get_vision_config()
-    use_model = model or cfg_model
+    """Send preprocessed page image(s) to a vision LLM and validate strict JSON output."""
+    cfg_primary, _cfg_secondary, cfg_key = _get_vision_config()
+    use_model = model or cfg_primary
     use_key = api_key or cfg_key
+    sleeper = sleep_fn or time.sleep
     if not use_key:
         raise RuntimeError("No vision LLM API key configured (set GROQ_API_KEY or VISION_API_KEY in .env).")
 
@@ -326,7 +421,10 @@ def extract_bill_with_vision_llm(
         content.append({"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}})
 
     last_exc: Exception | None = None
-    for attempt in range(2):
+    attempts_left = max(1, 1 + max_rate_limit_retries)
+    json_retried = False
+    while attempts_left > 0:
+        attempts_left -= 1
         try:
             resp = litellm.completion(
                 model=use_model,
@@ -351,9 +449,14 @@ def extract_bill_with_vision_llm(
             return reconcile_totals(result)
         except Exception as exc:
             last_exc = exc
-            if attempt == 0:
-                time.sleep(0.6)
+            if _is_rate_limit_error(exc) and attempts_left > 0:
+                sleeper(_extract_retry_after_seconds(exc, default_wait=12.0))
                 continue
+            if not json_retried and not _is_rate_limit_error(exc):
+                json_retried = True
+                sleeper(0.5)
+                continue
+            break
     raise RuntimeError(f"Vision LLM extraction failed ({use_model}): {last_exc}") from last_exc
 
 
@@ -376,7 +479,10 @@ def extract_bill_with_fallback(
             qty=float(it.get("quantity", 1.0)),
             rate=float(it.get("unit_price", 0.0) or 0.0),
             gst_percent=float(it.get("tax_rate", default_tax_rate) or 0.0),
-            amount=float(it.get("amount", 0.0) or (float(it.get("quantity", 1.0)) * float(it.get("unit_price", 0.0) or 0.0))),
+            amount=float(
+                it.get("amount", 0.0)
+                or (float(it.get("quantity", 1.0)) * float(it.get("unit_price", 0.0) or 0.0))
+            ),
             confidence=0.65,
         )
         for it in parsed.get("items", [])
@@ -422,6 +528,52 @@ def extract_bill_with_fallback(
     return reconcile_totals(result)
 
 
+def _lookup_cache(
+    db: Session,
+    user_id: int,
+    image_hash: str,
+    extractor_mode: str,
+) -> BillExtractionResult | None:
+    row = db.scalar(
+        select(ScanExtractionCache)
+        .where(
+            ScanExtractionCache.user_id == user_id,
+            ScanExtractionCache.image_hash == image_hash,
+            ScanExtractionCache.extractor_mode == extractor_mode,
+        )
+        .order_by(ScanExtractionCache.id.desc())
+    )
+    if not row:
+        return None
+    try:
+        cached = BillExtractionResult.model_validate_json(row.result_json)
+    except Exception:
+        return None
+    cached.cache_hit = True
+    cached.latency_ms = 0.0
+    cached.image_hash = image_hash
+    return reconcile_totals(cached)
+
+
+def _store_cache(
+    db: Session,
+    user_id: int,
+    image_hash: str,
+    extractor_mode: str,
+    result: BillExtractionResult,
+) -> None:
+    entry = ScanExtractionCache(
+        user_id=user_id,
+        image_hash=image_hash,
+        extractor_mode=extractor_mode,
+        extractor_used=result.extractor_used,
+        model_used=result.model_used,
+        result_json=result.model_dump_json(),
+    )
+    db.add(entry)
+    db.flush()
+
+
 def extract_bill(
     file_bytes: bytes,
     *,
@@ -429,22 +581,57 @@ def extract_bill(
     allow_cloud: bool = True,
     ocr_fn: Callable[[bytes], str] | None = None,
     allow_llm_in_tests: bool = False,
+    db: Session | None = None,
+    user_id: int | None = None,
+    bypass_cache: bool = False,
+    sleep_fn: Callable[[float], None] | None = None,
+    max_rate_limit_retries: int = 1,
 ) -> BillExtractionResult:
-    """Unified extraction entrypoint: Vision LLM first, graceful Tesseract fallback with clear warning."""
-    pages = load_document_pages(file_bytes, max_pages=5)
+    """Unified extractor: cache -> primary vision LLM -> secondary vision LLM -> Tesseract fallback."""
+    image_hash = compute_image_hash(file_bytes)
     in_pytest = "PYTEST_CURRENT_TEST" in os.environ
+    primary_model, secondary_model, _api_key = _get_vision_config()
     use_cloud = allow_cloud and is_vision_llm_configured() and (not in_pytest or allow_llm_in_tests)
+    extractor_mode = "cloud" if use_cloud else "local"
 
-    fallback_reason = ""
+    # 1. Image-hash cache lookup
+    if db is not None and user_id is not None and not bypass_cache:
+        cached = _lookup_cache(db, user_id, image_hash, extractor_mode)
+        if cached is not None:
+            return cached
+
+    pages = load_document_pages(file_bytes, max_pages=5)
+
+    # 2. Fallback chain: primary vision model -> optional secondary vision model -> Tesseract
+    errors: list[str] = []
     if use_cloud:
-        try:
-            return extract_bill_with_vision_llm(pages, default_tax_rate=default_tax_rate)
-        except Exception as exc:
-            fallback_reason = f"Cloud vision AI was unavailable ({exc}). "
+        model_chain = [primary_model]
+        if secondary_model and secondary_model != primary_model:
+            model_chain.append(secondary_model)
+
+        for m in model_chain:
+            try:
+                res = extract_bill_with_vision_llm(
+                    pages,
+                    default_tax_rate=default_tax_rate,
+                    model=m,
+                    sleep_fn=sleep_fn,
+                    max_rate_limit_retries=max_rate_limit_retries,
+                )
+                res.image_hash = image_hash
+                if db is not None and user_id is not None:
+                    _store_cache(db, user_id, image_hash, extractor_mode, res)
+                return res
+            except Exception as exc:
+                errors.append(str(exc))
+
+        fallback_reason = "Cloud vision AI failed (" + " -> ".join(errors) + "). "
     elif not allow_cloud:
         fallback_reason = "Cloud extraction is disabled in Business Settings. "
     elif not is_vision_llm_configured():
         fallback_reason = "No cloud vision API key is configured. "
+    else:
+        fallback_reason = ""
 
     result = extract_bill_with_fallback(
         file_bytes,
@@ -452,9 +639,13 @@ def extract_bill(
         ocr_fn=ocr_fn,
         page_count=len(pages),
     )
+    result.image_hash = image_hash
     if fallback_reason:
         result.warnings.insert(
             0,
-            fallback_reason + "Using local Tesseract OCR fallback — accuracy may be reduced on photos, receipts, or handwriting.",
+            fallback_reason
+            + "Using local Tesseract OCR fallback — accuracy may be reduced on photos, receipts, or handwriting.",
         )
+    if db is not None and user_id is not None:
+        _store_cache(db, user_id, image_hash, extractor_mode, result)
     return result
