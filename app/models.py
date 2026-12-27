@@ -32,6 +32,7 @@ class User(Base):
     address: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     phone: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     default_tax_rate: Mapped[float] = mapped_column(Float, default=18.0, nullable=False)
+    allow_cloud_extraction: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     onboarding_done: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
 

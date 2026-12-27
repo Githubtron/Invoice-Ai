@@ -1,0 +1,166 @@
+[
+  {
+    "file": "01_clean_printed.png",
+    "type": "Clean printed invoice",
+    "party_name": "Sharma Kirana & General Store",
+    "gstin": "27AABCS1429B1Z5",
+    "invoice_number": "SK-2026-108",
+    "issue_date": "2026-11-14",
+    "items": [
+      {
+        "description": "Basmati Rice 5kg",
+        "qty": 2,
+        "rate": 450.0,
+        "amount": 900.0
+      },
+      {
+        "description": "Sunflower Oil 5L",
+        "qty": 1,
+        "rate": 750.0,
+        "amount": 750.0
+      },
+      {
+        "description": "Toor Dal 2kg",
+        "qty": 3,
+        "rate": 250.0,
+        "amount": 750.0
+      }
+    ],
+    "subtotal": 2400.0,
+    "tax": 432.0,
+    "total": 2832.0
+  },
+  {
+    "file": "02_phone_angle.jpg",
+    "type": "Phone photo at an angle",
+    "party_name": "Mehta Tech Solutions Pvt Ltd",
+    "gstin": "27AACMM9812K1Z9",
+    "invoice_number": "MT-2026-441",
+    "issue_date": "2026-11-20",
+    "items": [
+      {
+        "description": "Website Maintenance (Monthly)",
+        "qty": 1,
+        "rate": 12000.0,
+        "amount": 12000.0
+      },
+      {
+        "description": "SSL Certificate Renewal",
+        "qty": 1,
+        "rate": 3000.0,
+        "amount": 3000.0
+      }
+    ],
+    "subtotal": 15000.0,
+    "tax": 2700.0,
+    "total": 17700.0
+  },
+  {
+    "file": "03_thermal_receipt.png",
+    "type": "Thermal POS receipt (narrow, faded)",
+    "party_name": "Annapurna Cafe & Bakery",
+    "gstin": "29AAECA1122F1Z8",
+    "invoice_number": "POS-8831",
+    "issue_date": "2026-11-18",
+    "items": [
+      {
+        "description": "Masala Dosa",
+        "qty": 2,
+        "rate": 90.0,
+        "amount": 180.0
+      },
+      {
+        "description": "Filter Coffee",
+        "qty": 4,
+        "rate": 45.0,
+        "amount": 180.0
+      },
+      {
+        "description": "Veg Puff",
+        "qty": 6,
+        "rate": 40.0,
+        "amount": 240.0
+      }
+    ],
+    "subtotal": 600.0,
+    "tax": 30.0,
+    "total": 630.0
+  },
+  {
+    "file": "04_gst_tax_invoice.png",
+    "type": "Multi-column GST Tax Invoice (bordered)",
+    "party_name": "Patel Hardware & Electricals",
+    "gstin": "24AABPP7410D1Z2",
+    "invoice_number": "PH/26-27/551",
+    "issue_date": "2026-11-10",
+    "items": [
+      {
+        "description": "LED Floodlight 50W",
+        "qty": 4,
+        "rate": 850.0,
+        "tax_rate": 18.0,
+        "amount": 4012.0
+      },
+      {
+        "description": "Copper Cable Roll",
+        "qty": 1,
+        "rate": 1600.0,
+        "tax_rate": 18.0,
+        "amount": 1888.0
+      }
+    ],
+    "subtotal": 5000.0,
+    "tax": 900.0,
+    "total": 5900.0
+  },
+  {
+    "file": "05_handwritten_bill.jpg",
+    "type": "Handwritten cash memo (blue pen, lined pad)",
+    "party_name": "Gupta Catering Services",
+    "gstin": "",
+    "invoice_number": "GC-412",
+    "issue_date": "2026-11-19",
+    "items": [
+      {
+        "description": "Executive Lunch Box",
+        "qty": 12,
+        "rate": 250.0,
+        "amount": 3000.0
+      },
+      {
+        "description": "Mineral Water Case",
+        "qty": 5,
+        "rate": 300.0,
+        "amount": 1500.0
+      }
+    ],
+    "subtotal": 4500.0,
+    "tax": 0.0,
+    "total": 4500.0
+  },
+  {
+    "file": "06_blurry_rotated.jpg",
+    "type": "Rotated 90\u00b0 CW (no EXIF) + blurry + dim",
+    "party_name": "Nair Logistics & Traders",
+    "gstin": "",
+    "invoice_number": "NL-774",
+    "issue_date": "2026-11-22",
+    "items": [
+      {
+        "description": "Express Courier BLR-Pune",
+        "qty": 2,
+        "rate": 2000.0,
+        "amount": 4000.0
+      },
+      {
+        "description": "Packaging Crates Large",
+        "qty": 6,
+        "rate": 500.0,
+        "amount": 3000.0
+      }
+    ],
+    "subtotal": 7000.0,
+    "tax": 1260.0,
+    "total": 8260.0
+  }
+]

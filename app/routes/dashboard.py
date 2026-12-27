@@ -169,6 +169,7 @@ def settings_save(
     phone: str = Form(""),
     address: str = Form(""),
     default_tax_rate: float = Form(18.0),
+    allow_cloud_extraction: bool = Form(False),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -179,6 +180,7 @@ def settings_save(
     user.phone = phone.strip() or None
     user.address = address.strip() or None
     user.default_tax_rate = max(0.0, min(100.0, float(default_tax_rate)))
+    user.allow_cloud_extraction = bool(allow_cloud_extraction)
     db.commit()
 
     resp = RedirectResponse(url="/dashboard", status_code=303)

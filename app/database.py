@@ -29,10 +29,22 @@ engine = _build_engine(settings.database_url)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
 
 
+def _ensure_column(conn, table: str, column: str, ddl_type: str) -> None:
+    """Idempotently add a column to an existing SQLite table."""
+    if not str(conn.engine.url).startswith("sqlite"):
+        return
+    rows = conn.exec_driver_sql(f"PRAGMA table_info({table})").fetchall()
+    existing = {row[1] for row in rows}
+    if column not in existing:
+        conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {column} {ddl_type}")
+
+
 def init_db() -> None:
-    """Create all database tables if they do not exist."""
+    """Create all database tables if they do not exist and apply lightweight migrations."""
     import app.models  # noqa: F401 - ensure models are registered on Base.metadata
     Base.metadata.create_all(bind=engine)
+    with engine.begin() as conn:
+        _ensure_column(conn, "users", "allow_cloud_extraction", "BOOLEAN NOT NULL DEFAULT 1")
 
 
 def get_db():

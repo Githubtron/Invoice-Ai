@@ -1,0 +1,602 @@
+{
+  "phase1_baseline": {
+    "n": 6,
+    "party_name": [
+      4,
+      6
+    ],
+    "gstin": [
+      0,
+      4
+    ],
+    "invoice_number": [
+      1,
+      6
+    ],
+    "issue_date": [
+      3,
+      6
+    ],
+    "line_items": [
+      4,
+      14
+    ],
+    "total": [
+      1,
+      6
+    ],
+    "totals_reconciled": [
+      0,
+      6
+    ],
+    "avg_ms": 1121.5
+  },
+  "phase2_fallback": {
+    "summary": {
+      "n": 6,
+      "party_name": [
+        4,
+        6
+      ],
+      "gstin": [
+        2,
+        4
+      ],
+      "invoice_number": [
+        4,
+        6
+      ],
+      "issue_date": [
+        4,
+        6
+      ],
+      "line_items": [
+        6,
+        14
+      ],
+      "total": [
+        4,
+        6
+      ],
+      "totals_reconciled": [
+        3,
+        6
+      ],
+      "avg_ms": 3745.7
+    },
+    "bills": [
+      {
+        "file": "synthetic/01_clean_printed.png",
+        "pred": {
+          "party_name": "Sharma Kirana & General Store",
+          "gstin": "27AABCS1429B1Z5",
+          "bill_number": "SK-2026-108",
+          "issue_date": "2026-11-14",
+          "total": 2832.0,
+          "items": [
+            {
+              "description": "Basmati Rice 5kg",
+              "qty": 2.0,
+              "rate": 450.0,
+              "amount": 900.0
+            },
+            {
+              "description": "Sunflower Oil 5L",
+              "qty": 1.0,
+              "rate": 750.0,
+              "amount": 750.0
+            },
+            {
+              "description": "Toor Dal 2kg",
+              "qty": 3.0,
+              "rate": 250.0,
+              "amount": 750.0
+            }
+          ],
+          "totals_reconciled": true,
+          "latency_ms": 6162.4,
+          "error": null,
+          "model_used": "tesseract+regex"
+        },
+        "score": {
+          "party_name": true,
+          "gstin_applicable": true,
+          "gstin": true,
+          "invoice_number": true,
+          "issue_date": true,
+          "total": true,
+          "items_matched": 3,
+          "items_total": 3,
+          "totals_reconciled": true,
+          "latency_ms": 6162.4,
+          "error": null,
+          "file": "synthetic/01_clean_printed.png"
+        }
+      },
+      {
+        "file": "synthetic/02_phone_angle.jpg",
+        "pred": {
+          "party_name": "Mehta Tech Solutions Pvt Ltd",
+          "gstin": "",
+          "bill_number": "MT-2026-441",
+          "issue_date": "2026-11-20",
+          "total": 17700.0,
+          "items": [
+            {
+              "description": "Website Mainlenance (Monthly) 72000.00",
+              "qty": 1.0,
+              "rate": 12000.0,
+              "amount": 12000.0
+            },
+            {
+              "description": "SSL Certificale Renewal",
+              "qty": 3000.0,
+              "rate": 3000.0,
+              "amount": 9000000.0
+            }
+          ],
+          "totals_reconciled": false,
+          "latency_ms": 4242.1,
+          "error": null,
+          "model_used": "tesseract+regex"
+        },
+        "score": {
+          "party_name": true,
+          "gstin_applicable": true,
+          "gstin": false,
+          "invoice_number": true,
+          "issue_date": true,
+          "total": true,
+          "items_matched": 1,
+          "items_total": 2,
+          "totals_reconciled": false,
+          "latency_ms": 4242.1,
+          "error": null,
+          "file": "synthetic/02_phone_angle.jpg"
+        }
+      },
+      {
+        "file": "synthetic/03_thermal_receipt.png",
+        "pred": {
+          "party_name": "RIA LISA TDA BRATT",
+          "gstin": "",
+          "bill_number": "",
+          "issue_date": "2026-12-27",
+          "total": null,
+          "items": [],
+          "totals_reconciled": false,
+          "latency_ms": 3703.9,
+          "error": null,
+          "model_used": "tesseract+regex"
+        },
+        "score": {
+          "party_name": false,
+          "gstin_applicable": true,
+          "gstin": false,
+          "invoice_number": false,
+          "issue_date": false,
+          "total": false,
+          "items_matched": 0,
+          "items_total": 3,
+          "totals_reconciled": false,
+          "latency_ms": 3703.9,
+          "error": null,
+          "file": "synthetic/03_thermal_receipt.png"
+        }
+      },
+      {
+        "file": "synthetic/04_gst_tax_invoice.png",
+        "pred": {
+          "party_name": "Patel Hardware & Electricals",
+          "gstin": "24AABPP7410D1Z2",
+          "bill_number": "PH/26-27/551",
+          "issue_date": "2026-11-10",
+          "total": 5900.0,
+          "items": [
+            {
+              "description": "LED Floodlight 50W 9405 850.00 3400.00",
+              "qty": 306.0,
+              "rate": 306.0,
+              "amount": 4012.0
+            },
+            {
+              "description": "Copper Cable Roll 8544 1600.00 1600.00",
+              "qty": 144.0,
+              "rate": 144.0,
+              "amount": 1888.0
+            }
+          ],
+          "totals_reconciled": true,
+          "latency_ms": 4310.9,
+          "error": null,
+          "model_used": "tesseract+regex"
+        },
+        "score": {
+          "party_name": true,
+          "gstin_applicable": true,
+          "gstin": true,
+          "invoice_number": true,
+          "issue_date": true,
+          "total": true,
+          "items_matched": 0,
+          "items_total": 2,
+          "totals_reconciled": true,
+          "latency_ms": 4310.9,
+          "error": null,
+          "file": "synthetic/04_gst_tax_invoice.png"
+        }
+      },
+      {
+        "file": "synthetic/05_handwritten_bill.jpg",
+        "pred": {
+          "party_name": "Gupta Catering Servicer",
+          "gstin": "",
+          "bill_number": "",
+          "issue_date": "2026-11-14",
+          "total": null,
+          "items": [],
+          "totals_reconciled": false,
+          "latency_ms": 2610.4,
+          "error": null,
+          "model_used": "tesseract+regex"
+        },
+        "score": {
+          "party_name": false,
+          "gstin_applicable": false,
+          "gstin": true,
+          "invoice_number": false,
+          "issue_date": false,
+          "total": false,
+          "items_matched": 0,
+          "items_total": 2,
+          "totals_reconciled": false,
+          "latency_ms": 2610.4,
+          "error": null,
+          "file": "synthetic/05_handwritten_bill.jpg"
+        }
+      },
+      {
+        "file": "synthetic/06_blurry_rotated.jpg",
+        "pred": {
+          "party_name": "Nair Logistics & Traders",
+          "gstin": "",
+          "bill_number": "NL-774",
+          "issue_date": "2026-11-22",
+          "total": 8260.0,
+          "items": [
+            {
+              "description": "Express Courier BLR-Pune",
+              "qty": 2.0,
+              "rate": 2000.0,
+              "amount": 4000.0
+            },
+            {
+              "description": "Packaging Crates Large",
+              "qty": 6.0,
+              "rate": 500.0,
+              "amount": 3000.0
+            }
+          ],
+          "totals_reconciled": true,
+          "latency_ms": 1444.2,
+          "error": null,
+          "model_used": "tesseract+regex"
+        },
+        "score": {
+          "party_name": true,
+          "gstin_applicable": false,
+          "gstin": true,
+          "invoice_number": true,
+          "issue_date": true,
+          "total": true,
+          "items_matched": 2,
+          "items_total": 2,
+          "totals_reconciled": true,
+          "latency_ms": 1444.2,
+          "error": null,
+          "file": "synthetic/06_blurry_rotated.jpg"
+        }
+      }
+    ]
+  },
+  "phase2_vision_llm": {
+    "summary": {
+      "n": 6,
+      "party_name": [
+        6,
+        6
+      ],
+      "gstin": [
+        3,
+        4
+      ],
+      "invoice_number": [
+        5,
+        6
+      ],
+      "issue_date": [
+        6,
+        6
+      ],
+      "line_items": [
+        13,
+        14
+      ],
+      "total": [
+        6,
+        6
+      ],
+      "totals_reconciled": [
+        6,
+        6
+      ],
+      "avg_ms": 3688.2
+    },
+    "bills": [
+      {
+        "file": "synthetic/01_clean_printed.png",
+        "pred": {
+          "party_name": "Sharma Kirana & General Store",
+          "gstin": "27AABCS1429B1Z5",
+          "bill_number": "SK-2026-108",
+          "issue_date": "2026-11-14",
+          "total": 2832.0,
+          "items": [
+            {
+              "description": "Basmati Rice 5kg",
+              "qty": 2.0,
+              "rate": 450.0,
+              "amount": 900.0
+            },
+            {
+              "description": "Sunflower Oil 5L",
+              "qty": 1.0,
+              "rate": 750.0,
+              "amount": 750.0
+            },
+            {
+              "description": "Toor Dal 2kg",
+              "qty": 3.0,
+              "rate": 250.0,
+              "amount": 750.0
+            }
+          ],
+          "totals_reconciled": true,
+          "latency_ms": 5660.9,
+          "error": null,
+          "model_used": "groq/qwen/qwen3.8-27b"
+        },
+        "score": {
+          "party_name": true,
+          "gstin_applicable": true,
+          "gstin": true,
+          "invoice_number": true,
+          "issue_date": true,
+          "total": true,
+          "items_matched": 3,
+          "items_total": 3,
+          "totals_reconciled": true,
+          "latency_ms": 5660.9,
+          "error": null,
+          "file": "synthetic/01_clean_printed.png"
+        }
+      },
+      {
+        "file": "synthetic/02_phone_angle.jpg",
+        "pred": {
+          "party_name": "Mehta Tech Solutions Pvt Ltd",
+          "gstin": "27AACMM9812K1Z9",
+          "bill_number": "MT-2026-441",
+          "issue_date": "2026-11-20",
+          "total": 17700.0,
+          "items": [
+            {
+              "description": "Website Maintenance (Monthly)",
+              "qty": 1.0,
+              "rate": 12000.0,
+              "amount": 12000.0
+            },
+            {
+              "description": "SSL Certificate Renewal",
+              "qty": 1.0,
+              "rate": 3000.0,
+              "amount": 3000.0
+            }
+          ],
+          "totals_reconciled": true,
+          "latency_ms": 4751.6,
+          "error": null,
+          "model_used": "groq/qwen/qwen3.8-27b"
+        },
+        "score": {
+          "party_name": true,
+          "gstin_applicable": true,
+          "gstin": true,
+          "invoice_number": true,
+          "issue_date": true,
+          "total": true,
+          "items_matched": 2,
+          "items_total": 2,
+          "totals_reconciled": true,
+          "latency_ms": 4751.6,
+          "error": null,
+          "file": "synthetic/02_phone_angle.jpg"
+        }
+      },
+      {
+        "file": "synthetic/03_thermal_receipt.png",
+        "pred": {
+          "party_name": "ANNAPURNA CAFE & BAKERY",
+          "gstin": "29AAECC4122F2Z8",
+          "bill_number": "POS 8861",
+          "issue_date": "2026-11-18",
+          "total": 630.0,
+          "items": [
+            {
+              "description": "Masala Dosa",
+              "qty": 2.0,
+              "rate": 90.0,
+              "amount": 180.0
+            },
+            {
+              "description": "Filter Coffee",
+              "qty": 4.0,
+              "rate": 45.0,
+              "amount": 180.0
+            },
+            {
+              "description": "Veg Puff",
+              "qty": 5.0,
+              "rate": 48.0,
+              "amount": 240.0
+            }
+          ],
+          "totals_reconciled": true,
+          "latency_ms": 3058.4,
+          "error": null,
+          "model_used": "groq/qwen/qwen3.8-27b"
+        },
+        "score": {
+          "party_name": true,
+          "gstin_applicable": true,
+          "gstin": false,
+          "invoice_number": false,
+          "issue_date": true,
+          "total": true,
+          "items_matched": 2,
+          "items_total": 3,
+          "totals_reconciled": true,
+          "latency_ms": 3058.4,
+          "error": null,
+          "file": "synthetic/03_thermal_receipt.png"
+        }
+      },
+      {
+        "file": "synthetic/04_gst_tax_invoice.png",
+        "pred": {
+          "party_name": "Patel Hardware & Electricals",
+          "gstin": "24AABPP7410D1Z2",
+          "bill_number": "PH/26-27/551",
+          "issue_date": "2026-11-10",
+          "total": 5900.0,
+          "items": [
+            {
+              "description": "LED Floodlight 50W",
+              "qty": 4.0,
+              "rate": 850.0,
+              "amount": 4012.0
+            },
+            {
+              "description": "Copper Cable Roll",
+              "qty": 1.0,
+              "rate": 1600.0,
+              "amount": 1888.0
+            }
+          ],
+          "totals_reconciled": true,
+          "latency_ms": 4112.8,
+          "error": null,
+          "model_used": "groq/qwen/qwen3.8-27b"
+        },
+        "score": {
+          "party_name": true,
+          "gstin_applicable": true,
+          "gstin": true,
+          "invoice_number": true,
+          "issue_date": true,
+          "total": true,
+          "items_matched": 2,
+          "items_total": 2,
+          "totals_reconciled": true,
+          "latency_ms": 4112.8,
+          "error": null,
+          "file": "synthetic/04_gst_tax_invoice.png"
+        }
+      },
+      {
+        "file": "synthetic/05_handwritten_bill.jpg",
+        "pred": {
+          "party_name": "Gupta Catering Services",
+          "gstin": "",
+          "bill_number": "GC-412",
+          "issue_date": "2026-11-19",
+          "total": 4500.0,
+          "items": [
+            {
+              "description": "Executive Lunch Box",
+              "qty": 12.0,
+              "rate": 250.0,
+              "amount": 3000.0
+            },
+            {
+              "description": "Mineral Water Case",
+              "qty": 5.0,
+              "rate": 300.0,
+              "amount": 1500.0
+            }
+          ],
+          "totals_reconciled": true,
+          "latency_ms": 2557.7,
+          "error": null,
+          "model_used": "groq/qwen/qwen3.8-27b"
+        },
+        "score": {
+          "party_name": true,
+          "gstin_applicable": false,
+          "gstin": true,
+          "invoice_number": true,
+          "issue_date": true,
+          "total": true,
+          "items_matched": 2,
+          "items_total": 2,
+          "totals_reconciled": true,
+          "latency_ms": 2557.7,
+          "error": null,
+          "file": "synthetic/05_handwritten_bill.jpg"
+        }
+      },
+      {
+        "file": "synthetic/06_blurry_rotated.jpg",
+        "pred": {
+          "party_name": "Nair Logistics & Traders",
+          "gstin": "",
+          "bill_number": "NL-774",
+          "issue_date": "2026-11-22",
+          "total": 8260.0,
+          "items": [
+            {
+              "description": "Express Courier BLR-Pune",
+              "qty": 2.0,
+              "rate": 2000.0,
+              "amount": 4000.0
+            },
+            {
+              "description": "Packaging Crates Large",
+              "qty": 6.0,
+              "rate": 500.0,
+              "amount": 3000.0
+            }
+          ],
+          "totals_reconciled": true,
+          "latency_ms": 1988.0,
+          "error": null,
+          "model_used": "groq/qwen/qwen3.8-27b"
+        },
+        "score": {
+          "party_name": true,
+          "gstin_applicable": false,
+          "gstin": true,
+          "invoice_number": true,
+          "issue_date": true,
+          "total": true,
+          "items_matched": 2,
+          "items_total": 2,
+          "totals_reconciled": true,
+          "latency_ms": 1988.0,
+          "error": null,
+          "file": "synthetic/06_blurry_rotated.jpg"
+        }
+      }
+    ]
+  }
+}

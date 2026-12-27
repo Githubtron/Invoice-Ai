@@ -1,11 +1,11 @@
 {% extends "base.html" %}
-{% block title %}Scan Bill (OCR) — InvoiceAI{% endblock %}
+{% block title %}Scan Bill — InvoiceAI{% endblock %}
 
 {% block page_header %}
 <div class="page-header">
   <div>
-    <h1 class="page-title">Scan Bill (OCR)</h1>
-    <p class="page-subtitle">Take a photo or upload a bill to auto-fill a new invoice.</p>
+    <h1 class="page-title">Scan Bill</h1>
+    <p class="page-subtitle">Take a photo or upload a bill image / PDF to extract invoice details automatically.</p>
   </div>
   <a href="/invoices/new" class="btn btn-secondary">Enter Manually Instead</a>
 </div>
@@ -17,20 +17,29 @@
 {% endif %}
 
 <section class="card" style="margin-bottom: 1rem;">
-  <h2 class="card-title">1. Upload or Capture Bill Photo</h2>
+  <h2 class="card-title">1. Upload or Capture Bill Photo / PDF</h2>
   <form method="post" action="/scan" enctype="multipart/form-data" class="action-row" style="align-items: flex-end;">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <div class="form-group" style="flex: 1; min-width: 220px;">
-      <label for="bill_image" class="form-label">Bill Image (JPG, PNG, WEBP)</label>
+      <label for="bill_image" class="form-label">Bill Image or PDF (JPG, PNG, WEBP, PDF)</label>
       <input
         id="bill_image"
         name="bill_image"
         type="file"
-        accept="image/*"
+        accept="image/*,.pdf,application/pdf"
         capture="environment"
         class="form-control"
         required
       >
+      <p class="form-hint" style="margin: 0.35rem 0 0;">
+        {% if cloud_enabled and cloud_configured %}
+          Privacy notice: Uploaded bills are sent to the configured cloud vision provider for extraction. You can turn off cloud extraction in <a href="/settings">Business Settings</a>.
+        {% elif not cloud_enabled %}
+          Cloud extraction is turned off in <a href="/settings">Business Settings</a> — using local Tesseract OCR (reduced accuracy on photos/handwriting).
+        {% else %}
+          No cloud vision API key configured — using local Tesseract OCR (reduced accuracy on photos/handwriting).
+        {% endif %}
+      </p>
     </div>
     <button type="submit" class="btn">Scan &amp; Extract</button>
   </form>
@@ -40,14 +49,59 @@
 <script id="scan-customers-data" type="application/json">{{ customers_json | safe }}</script>
 <script id="scan-lines-data" type="application/json">{{ lines_json | safe }}</script>
 
+{% if parsed.warnings %}
+  {% for w in parsed.warnings %}
+    <div class="alert alert-warning" role="alert" style="margin-bottom: 0.65rem;">{{ w }}</div>
+  {% endfor %}
+{% endif %}
+
 <div class="grid-2" style="align-items: start;">
   <!-- Original Image Preview -->
   <section class="card">
-    <h2 class="card-title">Original Bill Image</h2>
+    <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 0.6rem;">
+      <h2 class="card-title" style="margin: 0;">Original Bill Image</h2>
+      <div style="display: flex; gap: 0.4rem; flex-wrap: wrap;">
+        {% if parsed.extractor_used == 'vision_llm' %}
+          <span class="badge badge-paid">Vision AI: {{ parsed.model_used }}</span>
+        {% else %}
+          <span class="badge badge-draft">Local Fallback: Tesseract OCR</span>
+        {% endif %}
+        {% if parsed.latency_ms %}
+          <span class="badge badge-unpaid">{{ (parsed.latency_ms / 1000) | round(2) }} s</span>
+        {% endif %}
+        {% if parsed.totals_reconciled %}
+          <span class="badge badge-paid">Totals Reconciled</span>
+        {% elif parsed.total %}
+          <span class="badge badge-overdue">Totals Mismatch</span>
+        {% endif %}
+      </div>
+    </div>
+
+    {% if parsed.page_count and parsed.page_count > 1 %}
+      <p class="form-hint" style="margin-top: 0;">Showing page 1 preview ({{ parsed.page_count }} pages extracted).</p>
+    {% endif %}
+
     <img src="{{ image_data_uri }}" alt="Uploaded bill preview" style="width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--border);">
+
+    {% if parsed.gstin or parsed.phone or parsed.address or parsed.total is not none %}
+    <div style="margin-top: 0.75rem; padding: 0.65rem; border-radius: 8px; background: var(--surface-alt); border: 1px solid var(--border); font-size: 0.85rem;">
+      {% if parsed.gstin %}<div><strong>GSTIN:</strong> {{ parsed.gstin }}</div>{% endif %}
+      {% if parsed.phone %}<div><strong>Phone:</strong> {{ parsed.phone }}</div>{% endif %}
+      {% if parsed.address %}<div><strong>Address:</strong> {{ parsed.address }}</div>{% endif %}
+      {% if parsed.subtotal is not none or parsed.tax is not none or parsed.total is not none %}
+      <div style="margin-top: 0.35rem; display: flex; gap: 0.9rem; flex-wrap: wrap;">
+        {% if parsed.subtotal is not none %}<span><strong>Subtotal:</strong> ₹{{ '%.2f'|format(parsed.subtotal) }}</span>{% endif %}
+        {% if parsed.tax is not none %}<span><strong>Tax:</strong> ₹{{ '%.2f'|format(parsed.tax) }}</span>{% endif %}
+        {% if parsed.discount %}<span><strong>Discount:</strong> ₹{{ '%.2f'|format(parsed.discount) }}</span>{% endif %}
+        {% if parsed.total is not none %}<span><strong>Grand Total:</strong> ₹{{ '%.2f'|format(parsed.total) }}</span>{% endif %}
+      </div>
+      {% endif %}
+    </div>
+    {% endif %}
+
     {% if parsed.raw_text %}
     <details style="margin-top: 0.75rem;">
-      <summary class="form-hint" style="cursor: pointer;">View raw extracted OCR text</summary>
+      <summary class="form-hint" style="cursor: pointer;">View raw extraction output</summary>
       <pre style="white-space: pre-wrap; font-size: 0.78rem; background: var(--surface-alt); padding: 0.65rem; border-radius: 8px; margin-top: 0.4rem;">{{ parsed.raw_text }}</pre>
     </details>
     {% endif %}
@@ -70,35 +124,45 @@
               </span>
             {% endif %}
             {% if vendor_guess %}
-              <span class="form-hint">Detected vendor: <strong>{{ vendor_guess }}</strong></span>
+              <span class="form-hint">Detected party: <strong>{{ vendor_guess }}</strong></span>
             {% endif %}
           </div>
         </div>
         <select id="scan-customer" class="form-control" x-model="customerId" required>
           <option value="">Select customer...</option>
           <template x-for="c in customers" :key="c.id">
-            <option :value="c.id" x-text="c.name"></option>
+            <option :value="String(c.id)" x-text="c.name"></option>
           </template>
         </select>
         <div class="action-row" style="margin-top: 0.35rem;">
-          <input type="text" class="form-control" x-model="quickCustName" placeholder="Or create new customer from vendor..." style="flex: 1; min-height: 38px;">
+          <input type="text" class="form-control" x-model="quickCustName" placeholder="Or create new customer from party name..." style="flex: 1; min-height: 38px;">
           <button type="button" class="btn btn-secondary btn-sm" @click="quickAddCustomer()">+ Add</button>
         </div>
       </div>
 
       <div class="grid-2">
         <div class="form-group">
-          <label for="scan-inv-num" class="form-label">Invoice Number</label>
+          <div style="display: flex; justify-content: space-between; align-items: center;">
+            <label for="scan-inv-num" class="form-label">Invoice Number</label>
+            {% if parsed.field_confidence.get('bill_number') is not none %}
+              <span class="form-hint" style="font-size: 0.72rem;">{{ (parsed.field_confidence.get('bill_number') * 100) | round | int }}%</span>
+            {% endif %}
+          </div>
           <input id="scan-inv-num" name="invoice_number" type="text" class="form-control" value="{{ invoice_number }}" required>
         </div>
         <div class="form-group">
-          <label for="scan-issue" class="form-label">Issue Date</label>
+          <div style="display: flex; justify-content: space-between; align-items: center;">
+            <label for="scan-issue" class="form-label">Issue Date</label>
+            {% if parsed.field_confidence.get('issue_date') is not none %}
+              <span class="form-hint" style="font-size: 0.72rem;">{{ (parsed.field_confidence.get('issue_date') * 100) | round | int }}%</span>
+            {% endif %}
+          </div>
           <input id="scan-issue" name="issue_date" type="date" class="form-control" value="{{ issue_date }}" required>
         </div>
       </div>
 
       <input type="hidden" name="due_date" value="{{ due_date }}">
-      <input type="hidden" name="discount_rupees" value="0">
+      <input type="hidden" name="discount_rupees" value="{{ '%.2f'|format(parsed.discount or 0.0) }}">
       <input type="hidden" name="notes" value="Created from scanned bill.">
 
       <div>
@@ -115,7 +179,10 @@
         <template x-for="(line, idx) in lines" :key="idx">
           <div style="border: 1px solid var(--border); border-radius: 8px; padding: 0.65rem; margin-bottom: 0.5rem; background: var(--surface-alt);">
             <div class="form-group" style="margin-bottom: 0.45rem;">
-              <label class="form-label" :for="'s-desc-' + idx">Description</label>
+              <div style="display: flex; justify-content: space-between; align-items: center;">
+                <label class="form-label" :for="'s-desc-' + idx">Description</label>
+                <button type="button" class="btn btn-secondary btn-sm" style="padding: 0.1rem 0.45rem; font-size: 0.72rem;" @click="lines.splice(idx, 1)">Remove</button>
+              </div>
               <input :id="'s-desc-' + idx" name="item_description" type="text" class="form-control" x-model="line.description" required>
               <div style="margin-top: 0.35rem; display: flex; align-items: center; gap: 0.4rem;">
                 <label class="form-hint" :for="'s-cat-' + idx" style="margin: 0;">Category:</label>
