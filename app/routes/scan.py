@@ -155,6 +155,7 @@ async def scan_upload(
             "subtotal": None,
             "tax": None,
             "discount": 0.0,
+            "round_off": None,
             "total": None,
             "total_paise": 0,
             "field_confidence": {},

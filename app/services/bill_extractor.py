@@ -18,7 +18,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.models import ScanExtractionCache
+from app.models import ScanExtractionCache, compute_slab_tax_paise
+from app.services.invoice_service import parse_rupees_to_paise
 from app.services.ocr_service import (
     extract_text_from_image,
     load_document_pages,
@@ -54,6 +55,7 @@ Use this exact JSON schema:
   "subtotal": 0.0,
   "tax": 0.0,
   "discount": 0.0,
+  "round_off": null,
   "total": 0.0,
   "field_confidence": {
     "party_name": 0.9,
@@ -64,6 +66,7 @@ Use this exact JSON schema:
     "issue_date": 0.9,
     "due_date": 0.9,
     "line_items": 0.9,
+    "tax": 0.9,
     "total": 0.95
   }
 }
@@ -72,7 +75,8 @@ Rules:
 - Convert Indian dates (DD/MM/YYYY, DD-MM-YYYY, DD/MM/YY, DD Mon YYYY) to YYYY-MM-DD.
 - All monetary values must be plain numbers (no Rs, ₹, INR, or commas).
 - Double-check every line item's qty, rate, and line amount carefully (e.g. 6 x 40 = 240, not 5 x 48).
-- For multi-column GST tables with CGST + SGST (e.g. 9% + 9%), set gst_percent to their sum (18.0) and tax to the total tax amount (CGST + SGST + IGST).
+- For multi-column GST tables with CGST + SGST (e.g. 9% + 9%), set gst_percent to their sum (18.0) and tax to the exact sum of ALL CGST + SGST + IGST rows (never include discount or subtotal in tax).
+- Set round_off to the signed printed adjustment (e.g. -0.44 or 0.30) ONLY when an explicit "Round-off" / "Rounding" line is printed on the bill (within -1.00 to +1.00). Leave round_off as null when absent — NEVER compute or invent a round-off to force totals to match.
 - Always extract printed subtotal when visible on the bill.
 - For handwritten, faded thermal, or blurry bills, still extract your best reading and lower the confidence score for uncertain fields (0.0 to 1.0).
 - If a field is not visible on the bill, use "" for strings, null for dates/missing totals, 0.0 for discount, and confidence 0.0.
@@ -123,6 +127,7 @@ class BillExtractionResult(BaseModel):
     subtotal: Optional[float] = None
     tax: Optional[float] = None
     discount: float = 0.0
+    round_off: Optional[float] = None
     total: Optional[float] = None
     field_confidence: dict[str, float] = Field(default_factory=dict)
     totals_reconciled: bool = False
@@ -155,13 +160,23 @@ class BillExtractionResult(BaseModel):
         except (TypeError, ValueError):
             return 0.0
 
-    @field_validator("subtotal", "tax", "total", mode="before")
+    @field_validator("subtotal", "tax", "round_off", "total", mode="before")
     @classmethod
     def _coerce_opt_float(cls, v):
         if v is None or v == "":
             return None
         if isinstance(v, str):
-            v = v.replace(",", "").replace("₹", "").replace("Rs.", "").replace("Rs", "").strip()
+            v = (
+                v.replace(",", "")
+                .replace("₹", "")
+                .replace("■", "")
+                .replace("Rs.", "")
+                .replace("Rs", "")
+                .replace("\u2212", "-")
+                .strip()
+            )
+            if not v:
+                return None
         try:
             return float(v)
         except (TypeError, ValueError):
@@ -209,6 +224,7 @@ class BillExtractionResult(BaseModel):
             "subtotal": self.subtotal,
             "tax": self.tax,
             "discount": self.discount,
+            "round_off": self.round_off,
             "total": self.total,
             "total_paise": int(round((self.total or 0.0) * 100)),
             "field_confidence": self.field_confidence,
@@ -294,12 +310,23 @@ def sanitize_vendor_phone(result: BillExtractionResult) -> BillExtractionResult:
 
 
 def reconcile_totals(result: BillExtractionResult, tolerance_rupees: float = 1.0) -> BillExtractionResult:
-    """Strictly validate per-line math, printed subtotal (if present), and grand total (±₹1.00)."""
+    """Strictly validate printed round-off bounds, per-line math, printed tax vs line taxes, printed subtotal, and grand total."""
     # Clear any prior reconciliation note so repeated calls stay idempotent
     if result.totals_mismatch_note and result.totals_mismatch_note in result.warnings:
         result.warnings = [w for w in result.warnings if w != result.totals_mismatch_note]
     result.totals_mismatch_note = ""
 
+    # 0. Printed round-off must be within ±₹1.00 (never derived to force totals to match)
+    if result.round_off is not None and abs(result.round_off) > 1.0 + 1e-6:
+        result.totals_reconciled = False
+        result.totals_mismatch_note = (
+            f"Printed round-off (₹{result.round_off:+.2f}) exceeds the ±₹1.00 limit."
+        )
+        result.warnings.append(result.totals_mismatch_note)
+        result.field_confidence["total"] = min(result.field_confidence.get("total", 0.5), 0.40)
+        return result
+
+    round_off_val = result.round_off if result.round_off is not None else 0.0
     base_sum = sum(it.qty * it.rate for it in result.line_items)
     amt_sum = sum(it.amount for it in result.line_items)
     tax_val = (
@@ -354,10 +381,15 @@ def reconcile_totals(result: BillExtractionResult, tolerance_rupees: float = 1.0
         result.field_confidence["total"] = min(result.field_confidence.get("total", 0.5), 0.45)
         return result
 
-    # 2. Printed subtotal check (CRITICAL: prevents missing line items from ever passing!)
+    # 1b. Inclusive-GST check (only clears line gst_percent when printed tax == 0 and lines already sum to total)
+    _normalize_inclusive_gst(result, tolerance_rupees)
+
+    # 2. Printed subtotal check (CRITICAL: check BEFORE tax sum so a missing item reports Subtotal mismatch!)
     if result.subtotal is not None and result.subtotal > 0:
         subtotal_ok = abs(base_sum - result.subtotal) <= tolerance_rupees
-        total_from_subtotal_ok = abs((result.subtotal + tax_val - disc_val) - total_val) <= tolerance_rupees
+        total_from_subtotal_ok = (
+            abs((result.subtotal + tax_val - disc_val + round_off_val) - total_val) <= tolerance_rupees
+        )
         if not subtotal_ok:
             result.totals_reconciled = False
             diff = result.subtotal - base_sum
@@ -369,13 +401,37 @@ def reconcile_totals(result: BillExtractionResult, tolerance_rupees: float = 1.0
             result.field_confidence["line_items"] = min(result.field_confidence.get("line_items", 0.5), 0.40)
             result.field_confidence["total"] = min(result.field_confidence.get("total", 0.5), 0.45)
             return result
+
+    # 2b. Strict printed tax vs sum-of-line-taxes check (flag tax field; never silently overwrite it)
+    if result.tax is not None and result.line_items:
+        slab_pairs = [
+            (
+                int(round(max(0.01, float(it.qty)) * parse_rupees_to_paise(f"{it.rate:.2f}"))),
+                max(0.0, min(100.0, float(it.gst_percent))),
+            )
+            for it in result.line_items
+        ]
+        line_tax_paise = compute_slab_tax_paise(slab_pairs)
+        printed_tax_paise = int(round(result.tax * 100))
+        if printed_tax_paise != line_tax_paise:
+            result.totals_reconciled = False
+            result.field_confidence["tax"] = min(result.field_confidence.get("tax", 0.5), 0.35)
+            result.totals_mismatch_note = (
+                f"Tax mismatch: printed tax (₹{result.tax:,.2f}) differs from "
+                f"sum of line taxes (₹{line_tax_paise / 100:,.2f})."
+            )
+            result.warnings.append(result.totals_mismatch_note)
+            return result
+
+    if result.subtotal is not None and result.subtotal > 0:
         if not total_from_subtotal_ok:
             result.totals_reconciled = False
-            expected = result.subtotal + tax_val - disc_val
+            expected = result.subtotal + tax_val - disc_val + round_off_val
             diff = total_val - expected
+            ro_part = f" + round-off (₹{round_off_val:+,.2f})" if round_off_val else ""
             result.totals_mismatch_note = (
                 f"Totals mismatch: printed subtotal (₹{result.subtotal:,.2f}) + tax (₹{tax_val:,.2f}) - "
-                f"discount (₹{disc_val:,.2f}) = ₹{expected:,.2f}, "
+                f"discount (₹{disc_val:,.2f}){ro_part} = ₹{expected:,.2f}, "
                 f"but printed total is ₹{total_val:,.2f} (diff ₹{diff:+,.2f})."
             )
             result.warnings.append(result.totals_mismatch_note)
@@ -386,10 +442,10 @@ def reconcile_totals(result: BillExtractionResult, tolerance_rupees: float = 1.0
         result.totals_reconciled = True
         return result
 
-    # 3. No printed subtotal: verify base_sum + tax - discount == total (or tax-inclusive line amounts)
-    expected_from_base = base_sum + tax_val - disc_val
+    # 3. No printed subtotal: verify base_sum + tax - discount + round_off == total (or tax-inclusive line amounts)
+    expected_from_base = base_sum + tax_val - disc_val + round_off_val
     all_have_amount = all(it.amount > 0 for it in result.line_items)
-    expected_from_amt_incl = amt_sum - disc_val
+    expected_from_amt_incl = amt_sum - disc_val + round_off_val
 
     matched = abs(expected_from_base - total_val) <= tolerance_rupees or (
         all_have_amount and abs(expected_from_amt_incl - total_val) <= tolerance_rupees
@@ -402,9 +458,10 @@ def reconcile_totals(result: BillExtractionResult, tolerance_rupees: float = 1.0
     else:
         result.totals_reconciled = False
         diff = total_val - expected_from_base
+        ro_part = f" + round-off (₹{round_off_val:+,.2f})" if round_off_val else ""
         result.totals_mismatch_note = (
             f"Totals mismatch: items (₹{base_sum:,.2f}) + tax (₹{tax_val:,.2f}) - "
-            f"discount (₹{disc_val:,.2f}) = ₹{expected_from_base:,.2f}, "
+            f"discount (₹{disc_val:,.2f}){ro_part} = ₹{expected_from_base:,.2f}, "
             f"but extracted total is ₹{total_val:,.2f} (diff ₹{diff:+,.2f})."
         )
         result.warnings.append(result.totals_mismatch_note)
@@ -564,6 +621,7 @@ def extract_bill_with_fallback(
     subtotal = round(parsed["subtotal_paise"] / 100.0, 2) if parsed.get("subtotal_paise") else None
     tax = round(parsed["tax_paise"] / 100.0, 2) if parsed.get("tax_paise") else None
     discount = round(parsed["discount_paise"] / 100.0, 2) if parsed.get("discount_paise") else 0.0
+    round_off = parsed.get("round_off")
 
     conf = {
         "party_name": 0.65 if parsed.get("vendor") else 0.0,
@@ -589,6 +647,7 @@ def extract_bill_with_fallback(
         subtotal=subtotal,
         tax=tax,
         discount=discount,
+        round_off=round_off,
         total=total,
         field_confidence=conf,
         extractor_used="tesseract_fallback",

@@ -448,6 +448,19 @@ def parse_bill_text(text: str, default_tax_rate: float = 18.0) -> dict:
     )
     discount_paise = _extract_labeled_amount(text, [r"\bdiscount\b"], take_last=True)
 
+    # Explicit printed Round-off (ONLY if explicitly present and within ±₹1.00; never derived)
+    round_off: float | None = None
+    ro_match = re.search(
+        r"\bround[\s\-]*off\b[ \t]*[:\-=]?[ \t]*([+\-\u2212]?)[ \t]*(?:rs\.?,?|inr|₹|■)?[ \t]*([0-9]+(?:\.[0-9]{1,2})?)",
+        text,
+        re.IGNORECASE,
+    )
+    if ro_match:
+        sign = -1.0 if ro_match.group(1) in ("-", "\u2212") else 1.0
+        val = round(sign * float(ro_match.group(2)), 2)
+        if abs(val) <= 1.0:
+            round_off = val
+
     # Tax: check explicit GST total or sum CGST + SGST + IGST
     tax_paise = 0
     cgst_p = _extract_labeled_amount(text, [r"\bcgst(?:\s*@?\s*\d+(?:\.\d+)?%?)?"], take_last=True)
@@ -538,6 +551,7 @@ def parse_bill_text(text: str, default_tax_rate: float = 18.0) -> dict:
         "subtotal_paise": subtotal_paise,
         "tax_paise": tax_paise,
         "discount_paise": discount_paise,
+        "round_off": round_off,
         "total_paise": total_paise,
         "raw_text": text,
     }

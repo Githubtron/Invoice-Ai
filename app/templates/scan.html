@@ -150,8 +150,14 @@
       {% if parsed.subtotal is not none or parsed.tax is not none or parsed.total is not none %}
       <div style="margin-top: 0.35rem; display: flex; gap: 0.9rem; flex-wrap: wrap;">
         {% if parsed.subtotal is not none %}<span><strong>Subtotal:</strong> ₹{{ '%.2f'|format(parsed.subtotal) }}</span>{% endif %}
-        {% if parsed.tax is not none %}<span><strong>Tax:</strong> ₹{{ '%.2f'|format(parsed.tax) }}</span>{% endif %}
+        {% if parsed.tax is not none %}
+          <span {% if uncertain_fields.get('tax') %}style="padding: 0.1rem 0.45rem; border: 2px solid #f59e0b; border-radius: 6px; background: #fffbeb;"{% endif %}>
+            <strong>Tax:</strong> ₹{{ '%.2f'|format(parsed.tax) }}
+            {% if uncertain_fields.get('tax') %}<span class="badge badge-overdue" style="font-size: 0.68rem; margin-left: 0.25rem;">Check Tax</span>{% endif %}
+          </span>
+        {% endif %}
         {% if parsed.discount %}<span><strong>Discount:</strong> ₹{{ '%.2f'|format(parsed.discount) }}</span>{% endif %}
+        {% if parsed.round_off %}<span><strong>Round-off:</strong> {% if parsed.round_off > 0 %}+{% endif %}₹{{ '%.2f'|format(parsed.round_off) }}</span>{% endif %}
         {% if parsed.total is not none %}<span><strong>Grand Total:</strong> ₹{{ '%.2f'|format(parsed.total) }}</span>{% endif %}
       </div>
       {% endif %}
@@ -232,6 +238,7 @@
 
       <input type="hidden" name="due_date" value="{{ due_date }}">
       <input type="hidden" name="discount_rupees" value="{{ '%.2f'|format(parsed.discount or 0.0) }}">
+      <input type="hidden" name="round_off_rupees" value="{{ '%.2f'|format(parsed.round_off or 0.0) }}">
       <input type="hidden" name="notes" value="Created from scanned bill.">
 
       <div {% if uncertain_fields.get('line_items') or uncertain_fields.get('total') %}style="padding: 0.5rem; border: 2px solid #f59e0b; border-radius: 8px; background: #fffbeb;"{% endif %}>

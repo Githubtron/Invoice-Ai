@@ -9,7 +9,7 @@ from typing import Callable, Optional
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
-from app.models import Customer, Invoice, InvoiceItem, Item, ScanRecord, User
+from app.models import Customer, Invoice, InvoiceItem, Item, ScanRecord, User, compute_slab_tax_paise
 from app.services.bill_extractor import BillExtractionResult, extract_bill, sanitize_vendor_phone
 from app.services.categorizer import predict_category
 from app.services.customer_matcher import (
@@ -17,7 +17,11 @@ from app.services.customer_matcher import (
     name_similarity,
     normalize_gstin,
 )
-from app.services.invoice_service import generate_invoice_number, parse_rupees_to_paise
+from app.services.invoice_service import (
+    generate_invoice_number,
+    parse_rupees_to_paise,
+    parse_signed_round_off_to_paise,
+)
 
 UPLOADS_ROOT = Path("uploads") / "scans"
 
@@ -148,17 +152,20 @@ def compute_overall_confidence(result: BillExtractionResult) -> float:
 def compute_saved_invoice_total_paise(result: BillExtractionResult) -> tuple[int, int, int]:
     """Compute (subtotal_paise, tax_paise, total_paise) exactly as the saved Invoice/InvoiceItem rows will."""
     discount_paise = parse_rupees_to_paise(result.discount or 0.0)
+    round_off_paise = (
+        parse_signed_round_off_to_paise(result.round_off) if result.round_off is not None else 0
+    )
     subtotal_paise = 0
-    tax_paise = 0
+    slab_pairs: list[tuple[int, float]] = []
     for it in result.line_items:
         qty = max(0.01, float(it.qty))
         unit_price_paise = parse_rupees_to_paise(f"{it.rate:.2f}")
         tax_rate = max(0.0, min(100.0, float(it.gst_percent)))
         amt_paise = int(round(qty * unit_price_paise))
-        line_tax_paise = int(round(amt_paise * tax_rate / 100.0))
         subtotal_paise += amt_paise
-        tax_paise += line_tax_paise
-    total_paise = max(0, subtotal_paise + tax_paise - discount_paise)
+        slab_pairs.append((amt_paise, tax_rate))
+    tax_paise = compute_slab_tax_paise(slab_pairs)
+    total_paise = max(0, subtotal_paise + tax_paise - discount_paise + round_off_paise)
     return subtotal_paise, tax_paise, total_paise
 
 
@@ -167,7 +174,7 @@ def evaluate_auto_create(
     *,
     threshold: float = 0.80,
     duplicate_invoice: Invoice | None = None,
-    max_total_diff_paise: int = 1,
+    max_total_diff_paise: int = 0,
 ) -> tuple[bool, list[str], dict[str, bool]]:
     """Enforce strict safety rules for auto-creating a DRAFT invoice from a scan."""
     reasons: list[str] = []
@@ -176,16 +183,27 @@ def evaluate_auto_create(
         "bill_number": False,
         "issue_date": False,
         "line_items": False,
+        "tax": False,
         "total": False,
     }
 
     if duplicate_invoice is not None:
         reasons.append(f"Possible duplicate of existing invoice {duplicate_invoice.invoice_number}.")
 
-    if not result.totals_reconciled:
-        reasons.append(result.totals_mismatch_note or "Totals do not reconcile.")
+    if result.round_off is not None and abs(result.round_off) > 1.0 + 1e-6:
+        ro_msg = f"Printed round-off (₹{result.round_off:+.2f}) exceeds the ±₹1.00 limit."
+        reasons.append(ro_msg)
         uncertain["total"] = True
-        uncertain["line_items"] = True
+
+    if not result.totals_reconciled:
+        note = result.totals_mismatch_note or "Totals do not reconcile."
+        if note not in reasons:
+            reasons.append(note)
+        if "tax mismatch" in note.lower():
+            uncertain["tax"] = True
+        else:
+            uncertain["total"] = True
+            uncertain["line_items"] = True
 
     fc = result.field_confidence
     if not result.party_name.strip() or fc.get("party_name", 0.0) < threshold:
@@ -222,16 +240,27 @@ def evaluate_auto_create(
     if result.bill_number and fc.get("bill_number", 1.0) < threshold:
         uncertain["bill_number"] = True
 
-    if result.line_items and result.total is not None and result.total > 0:
-        _sub_p, _tax_p, saved_total_paise = compute_saved_invoice_total_paise(result)
-        scanned_total_paise = int(round(result.total * 100))
-        if abs(saved_total_paise - scanned_total_paise) > max_total_diff_paise:
-            reasons.append(
-                f"Saved invoice total (₹{saved_total_paise / 100:,.2f}) differs from "
-                f"scanned total (₹{scanned_total_paise / 100:,.2f})."
-            )
-            uncertain["total"] = True
-            uncertain["line_items"] = True
+    if result.line_items:
+        _sub_p, saved_tax_paise, saved_total_paise = compute_saved_invoice_total_paise(result)
+        if result.tax is not None:
+            printed_tax_paise = int(round(result.tax * 100))
+            if printed_tax_paise != saved_tax_paise:
+                uncertain["tax"] = True
+                tax_msg = (
+                    f"Tax mismatch: printed tax (₹{result.tax:,.2f}) differs from "
+                    f"sum of line taxes (₹{saved_tax_paise / 100:,.2f})."
+                )
+                if not any("tax mismatch" in r.lower() for r in reasons):
+                    reasons.append(tax_msg)
+        if result.total is not None and result.total > 0:
+            scanned_total_paise = int(round(result.total * 100))
+            if abs(saved_total_paise - scanned_total_paise) > max_total_diff_paise:
+                reasons.append(
+                    f"Saved invoice total (₹{saved_total_paise / 100:,.2f}) differs from "
+                    f"scanned total (₹{scanned_total_paise / 100:,.2f})."
+                )
+                uncertain["total"] = True
+                uncertain["line_items"] = True
 
     return (len(reasons) == 0), reasons, uncertain
 
@@ -384,6 +413,9 @@ def process_scanned_bill(
             issue_date=issue_d,
             due_date=due_d,
             discount_paise=parse_rupees_to_paise(result.discount or 0.0),
+            round_off_paise=(
+                parse_signed_round_off_to_paise(result.round_off) if result.round_off is not None else 0
+            ),
             notes=(
                 f"Auto-created from scan ({filename}). "
                 f"Direction: {'Sales (Issued)' if direction == 'sales' else 'Purchase (Received)'}. "

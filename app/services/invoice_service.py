@@ -33,6 +33,30 @@ def parse_rupees_to_paise(raw: str | float | int | None) -> int:
     return max(0, paise)
 
 
+def parse_signed_round_off_to_paise(raw: str | float | int | None) -> int:
+    """Parse a signed printed round-off rupee amount to integer paise, clamped strictly to ±₹1.00."""
+    if raw is None:
+        return 0
+    cleaned = (
+        str(raw)
+        .strip()
+        .replace(",", "")
+        .replace("₹", "")
+        .replace("Rs.", "")
+        .replace("Rs", "")
+        .replace("+", "")
+        .strip()
+    )
+    if not cleaned:
+        return 0
+    try:
+        dec = Decimal(cleaned)
+    except InvalidOperation:
+        return 0
+    paise = int((dec * 100).quantize(Decimal("1")))
+    return max(-100, min(100, paise))
+
+
 def generate_invoice_number(db: Session, user_id: int) -> str:
     """Generate the next unique invoice number like INV-202611-0101."""
     prefix = f"INV-{date.today().strftime('%Y%m')}-{user_id:02d}"

@@ -174,6 +174,13 @@ def generate_invoice_pdf(invoice: Invoice, owner: User, pay_url: str) -> bytes:
     ]
     if invoice.discount_paise:
         totals_rows.append(["Discount", f"-{_pdf_inr(invoice.discount_paise)}"])
+    if invoice.round_off_paise:
+        ro_str = (
+            f"+{_pdf_inr(invoice.round_off_paise)}"
+            if invoice.round_off_paise > 0
+            else _pdf_inr(invoice.round_off_paise)
+        )
+        totals_rows.append(["Round-off", ro_str])
     totals_rows.append(["Grand Total", _pdf_inr(invoice.total_paise)])
     totals_rows.append(["Paid (Net)", _pdf_inr(invoice.paid_paise)])
     totals_rows.append(["Balance Due", _pdf_inr(invoice.balance_due_paise)])

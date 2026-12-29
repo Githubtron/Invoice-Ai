@@ -18,6 +18,7 @@ from app.services.invoice_service import (
     generate_invoice_number,
     load_user_invoices,
     parse_rupees_to_paise,
+    parse_signed_round_off_to_paise,
     record_manual_payment,
 )
 from app.services.payment_service import refund_via_provider
@@ -88,6 +89,7 @@ def _builder_context(
         issue_date = invoice.issue_date.isoformat()
         due_date = invoice.due_date.isoformat()
         discount_rupees = f"{(invoice.discount_paise or 0) / 100:.2f}"
+        round_off_rupees = f"{(invoice.round_off_paise or 0) / 100:.2f}"
         notes = invoice.notes or ""
         lines_data = [
             {
@@ -106,6 +108,7 @@ def _builder_context(
         issue_date = today.isoformat()
         due_date = (today + timedelta(days=15)).isoformat()
         discount_rupees = "0.00"
+        round_off_rupees = "0.00"
         notes = "Thank you for your business. Please pay by the due date."
         lines_data = [
             {
@@ -127,6 +130,7 @@ def _builder_context(
         "issue_date": issue_date,
         "due_date": due_date,
         "discount_rupees": discount_rupees,
+        "round_off_rupees": round_off_rupees,
         "notes": notes,
         "default_tax_rate": user.default_tax_rate,
         "error": error,
@@ -330,6 +334,7 @@ async def create_invoice(
     issue_d = _parse_date(str(form.get("issue_date", "")), date.today())
     due_d = _parse_date(str(form.get("due_date", "")), issue_d + timedelta(days=15))
     discount_paise = parse_rupees_to_paise(str(form.get("discount_rupees", "0")))
+    round_off_paise = parse_signed_round_off_to_paise(str(form.get("round_off_rupees", "0")))
     notes = str(form.get("notes", "")).strip() or None
     action = str(form.get("action", "publish")).strip()
     scan_record_raw = str(form.get("scan_record_id", "")).strip()
@@ -388,6 +393,7 @@ async def create_invoice(
     inv.issue_date = issue_d
     inv.due_date = due_d
     inv.discount_paise = discount_paise
+    inv.round_off_paise = round_off_paise
     inv.notes = notes
     inv.direction = direction
     inv.is_draft = action == "draft"
@@ -467,6 +473,7 @@ async def autosave_invoice(
     inv.issue_date = _parse_date(str(form.get("issue_date", "")), date.today())
     inv.due_date = _parse_date(str(form.get("due_date", "")), inv.issue_date + timedelta(days=15))
     inv.discount_paise = parse_rupees_to_paise(str(form.get("discount_rupees", "0")))
+    inv.round_off_paise = parse_signed_round_off_to_paise(str(form.get("round_off_rupees", "0")))
     inv.notes = str(form.get("notes", "")).strip() or None
     inv.items.clear()
     for ln in items:
@@ -604,6 +611,7 @@ async def update_invoice(
     issue_d = _parse_date(str(form.get("issue_date", "")), inv.issue_date)
     due_d = _parse_date(str(form.get("due_date", "")), inv.due_date)
     discount_paise = parse_rupees_to_paise(str(form.get("discount_rupees", "0")))
+    round_off_paise = parse_signed_round_off_to_paise(str(form.get("round_off_rupees", "0")))
     notes = str(form.get("notes", "")).strip() or None
     action = str(form.get("action", "save")).strip()
 
@@ -648,6 +656,7 @@ async def update_invoice(
     inv.issue_date = issue_d
     inv.due_date = due_d
     inv.discount_paise = discount_paise
+    inv.round_off_paise = round_off_paise
     inv.notes = notes
     if action == "draft":
         inv.is_draft = True
@@ -700,6 +709,7 @@ def duplicate_invoice(
         issue_date=today,
         due_date=today + timedelta(days=15),
         discount_paise=orig.discount_paise,
+        round_off_paise=orig.round_off_paise,
         notes=orig.notes,
         share_token=secrets.token_urlsafe(16),
         is_draft=True,

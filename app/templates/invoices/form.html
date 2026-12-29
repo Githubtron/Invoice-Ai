@@ -108,7 +108,7 @@
       </div>
     </div>
 
-    <div class="grid-3">
+    <div class="grid-2">
       <div class="form-group">
         <label for="issue_date" class="form-label">Issue Date</label>
         <input id="issue_date" name="issue_date" type="date" class="form-control" x-model="issueDate" required>
@@ -120,6 +120,10 @@
       <div class="form-group">
         <label for="discount_rupees" class="form-label">Discount (₹)</label>
         <input id="discount_rupees" name="discount_rupees" type="number" step="0.01" min="0" class="form-control" x-model="discountRupees">
+      </div>
+      <div class="form-group">
+        <label for="round_off_rupees" class="form-label">Round-off (₹, ±1.00)</label>
+        <input id="round_off_rupees" name="round_off_rupees" type="number" step="0.01" min="-1.00" max="1.00" class="form-control" x-model="roundOffRupees">
       </div>
     </div>
 
@@ -227,6 +231,10 @@
           <span>Discount</span>
           <strong x-text="'-' + formatInr(discountPaise())"></strong>
         </div>
+        <div class="totals-row" x-show="roundOffPaise() !== 0">
+          <span>Round-off</span>
+          <strong x-text="(roundOffPaise() > 0 ? '+' : '') + formatInr(roundOffPaise())"></strong>
+        </div>
         <div class="totals-row totals-grand">
           <span>Grand Total</span>
           <span x-text="formatInr(grandTotalPaise())"></span>
@@ -256,6 +264,7 @@ function invoiceBuilder() {
     issueDate: "{{ issue_date }}",
     dueDate: "{{ due_date }}",
     discountRupees: "{{ discount_rupees }}",
+    roundOffRupees: "{{ round_off_rupees }}",
     notes: {{ notes | tojson }},
     lastTaxRate: {{ default_tax_rate }},
     draftId: "{{ invoice.id if invoice else '' }}",
@@ -356,10 +365,26 @@ function invoiceBuilder() {
       return Math.max(0, Math.round(qty * rate));
     },
 
+    roundHalfEven(x) {
+      const n = Math.floor(x);
+      const frac = x - n;
+      if (Math.abs(frac - 0.5) < 1e-9) {
+        return (n % 2 === 0) ? n : n + 1;
+      }
+      return Math.round(x);
+    },
+
+    cgstSgstPaise(taxablePaise, taxRate) {
+      if (!taxablePaise || !taxRate || taxRate <= 0) return 0;
+      const halfRate = taxRate / 2;
+      const halfTax = this.roundHalfEven((taxablePaise * halfRate) / 100);
+      return halfTax * 2;
+    },
+
     lineTaxPaise(line) {
       const amt = this.lineAmountPaise(line);
       const tax = parseFloat(line.tax_rate) || 0;
-      return Math.max(0, Math.round(amt * tax / 100));
+      return Math.max(0, this.cgstSgstPaise(amt, tax));
     },
 
     lineTotalPaise(line) {
@@ -371,15 +396,35 @@ function invoiceBuilder() {
     },
 
     taxPaise() {
-      return this.lines.reduce((s, l) => s + this.lineTaxPaise(l), 0);
+      const slabs = {};
+      for (const l of this.lines) {
+        const amt = this.lineAmountPaise(l);
+        const rate = parseFloat(l.tax_rate) || 0;
+        if (amt > 0 && rate > 0) {
+          const key = String(rate);
+          slabs[key] = (slabs[key] || 0) + amt;
+        }
+      }
+      let total = 0;
+      for (const [rateStr, taxable] of Object.entries(slabs)) {
+        total += this.cgstSgstPaise(taxable, parseFloat(rateStr));
+      }
+      return total;
     },
 
     discountPaise() {
       return this.toPaise(this.discountRupees);
     },
 
+    roundOffPaise() {
+      const n = parseFloat(this.roundOffRupees);
+      if (!Number.isFinite(n)) return 0;
+      const p = Math.round(n * 100);
+      return Math.max(-100, Math.min(100, p));
+    },
+
     grandTotalPaise() {
-      return Math.max(0, this.subtotalPaise() + this.taxPaise() - this.discountPaise());
+      return Math.max(0, this.subtotalPaise() + this.taxPaise() - this.discountPaise() + this.roundOffPaise());
     },
 
     formatInr(paise) {

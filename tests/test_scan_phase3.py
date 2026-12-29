@@ -21,6 +21,7 @@ from app.services.bill_extractor import (
     reconcile_totals,
     sanitize_vendor_phone,
 )
+from app.services.invoice_service import parse_signed_round_off_to_paise
 from app.services.scan_automation import (
     compute_saved_invoice_total_paise,
     detect_bill_direction,
@@ -603,3 +604,236 @@ def test_recharge_receipt_does_not_save_recharged_mobile_as_vendor_phone(monkeyp
         BillExtractionResult(party_name="Any Vendor", phone="+91 9000012345", buyer_phone="9000012345")
     )
     assert dup_phone.phone == ""
+
+
+def test_cgst_sgst_slab_tax_and_printed_round_off_exact_total_and_ui_pdf(monkeypatch):
+    _reset_db()
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+    payload = {
+        "party_name": "Demo General Stores",
+        "gstin": "29ABCDE1234F1Z5",
+        "phone": "080-5550-0100",
+        "buyer_phone": "",
+        "address": "12 Market Road, Mysuru",
+        "buyer_name": "Demo Buyer",
+        "buyer_gstin": "",
+        "bill_number": "DGS/2026/0148",
+        "issue_date": "2026-12-29",
+        "due_date": None,
+        "line_items": [
+            {"description": "A4 Notebook", "qty": 2.0, "rate": 55.0, "gst_percent": 12.0, "amount": 110.0, "confidence": 0.98},
+            {"description": "Ball Pen (Blue)", "qty": 3.0, "rate": 10.0, "gst_percent": 12.0, "amount": 30.0, "confidence": 0.98},
+            {"description": "USB Cable", "qty": 1.0, "rate": 180.0, "gst_percent": 18.0, "amount": 180.0, "confidence": 0.98},
+            {"description": "Tea Pack 250 g", "qty": 1.0, "rate": 145.0, "gst_percent": 5.0, "amount": 145.0, "confidence": 0.98},
+        ],
+        "subtotal": 465.0,
+        "tax": 56.44,
+        "discount": 20.0,
+        "round_off": -0.44,
+        "total": 501.0,
+        "field_confidence": {
+            "party_name": 0.98, "gstin": 0.98, "phone": 0.98, "address": 0.98,
+            "bill_number": 0.98, "issue_date": 0.98, "due_date": 0.0,
+            "line_items": 0.98, "tax": 0.98, "total": 0.98,
+        },
+    }
+    monkeypatch.setattr("app.services.bill_extractor.litellm.completion", lambda **_kw: _mock_llm_response(payload))
+
+    res = reconcile_totals(BillExtractionResult.model_validate(payload))
+    assert res.totals_reconciled is True
+    assert compute_saved_invoice_total_paise(res) == (46500, 5644, 50100)
+
+    app = create_app()
+    with TestClient(app) as client:
+        sp = client.get("/signup")
+        client.post(
+            "/signup",
+            data={"csrf_token": _csrf(sp.text), "name": "RO User", "email": "ro@example.com", "password": "password123"},
+            follow_redirects=True,
+        )
+        with SessionLocal() as db:
+            u = db.scalar(select(User).where(User.email == "ro@example.com"))
+            out = process_scanned_bill(
+                db, u, raw_bytes=_make_bill_png("RO_EXACT"), filename="ro.png", content_type="image/png", allow_llm_in_tests=True
+            )
+            assert out["outcome"] == "auto_created"
+            inv = out["invoice"]
+            assert inv.is_draft is True
+            assert inv.subtotal_paise == 46500
+            assert inv.tax_paise == 5644
+            assert inv.discount_paise == 2000
+            assert inv.round_off_paise == -44
+            assert inv.total_paise == 50100
+            inv_id = inv.id
+            cust_id = inv.customer_id
+
+        det = client.get(f"/invoices/{inv_id}")
+        assert det.status_code == 200
+        assert "Round-off" in det.text
+        assert "-₹0.44" in det.text
+        assert "₹501.00" in det.text
+
+        edit_page = client.get(f"/invoices/{inv_id}/edit")
+        assert edit_page.status_code == 200
+        assert 'name="round_off_rupees"' in edit_page.text
+        assert "-0.44" in edit_page.text
+
+        pdf_resp = client.get(f"/invoices/{inv_id}/pdf")
+        assert pdf_resp.status_code == 200
+        assert pdf_resp.content.startswith(b"%PDF-")
+
+        # Update round-off to +0.30 via edit screen
+        upd = client.post(
+            f"/invoices/{inv_id}/edit",
+            data={
+                "csrf_token": _csrf(edit_page.text),
+                "customer_id": str(cust_id),
+                "invoice_number": "DGS/2026/0148",
+                "issue_date": "2026-12-29",
+                "due_date": "2027-01-13",
+                "discount_rupees": "20.00",
+                "round_off_rupees": "0.30",
+                "item_description": ["A4 Notebook", "Ball Pen (Blue)", "USB Cable", "Tea Pack 250 g"],
+                "item_quantity": ["2", "3", "1", "1"],
+                "item_price": ["55.00", "10.00", "180.00", "145.00"],
+                "item_tax": ["12", "12", "18", "5"],
+                "item_category": ["Other", "Other", "Equipment", "Other"],
+                "action": "draft",
+            },
+            follow_redirects=True,
+        )
+        assert upd.status_code == 200
+        assert "+₹0.30" in upd.text
+        with SessionLocal() as db:
+            inv2 = db.get(Invoice, inv_id)
+            assert inv2.round_off_paise == 30
+            assert inv2.total_paise == 50174
+
+
+def test_round_off_never_derived_and_limited_to_one_rupee():
+    # Missing printed round-off: must NOT derive -0.44 to force 501.44 -> 501.00
+    no_ro = BillExtractionResult(
+        party_name="Demo Store",
+        bill_number="NORO-1",
+        issue_date="2026-12-29",
+        line_items=[
+            ExtractedLineItem(description="A4 Notebook", qty=2, rate=55.0, gst_percent=12.0, amount=110.0, confidence=0.98),
+            ExtractedLineItem(description="Ball Pen", qty=3, rate=10.0, gst_percent=12.0, amount=30.0, confidence=0.98),
+            ExtractedLineItem(description="USB Cable", qty=1, rate=180.0, gst_percent=18.0, amount=180.0, confidence=0.98),
+            ExtractedLineItem(description="Tea Pack", qty=1, rate=145.0, gst_percent=5.0, amount=145.0, confidence=0.98),
+        ],
+        subtotal=465.0,
+        tax=56.44,
+        discount=20.0,
+        round_off=None,
+        total=501.0,
+        field_confidence={"party_name": 0.98, "issue_date": 0.98, "line_items": 0.98, "tax": 0.98, "total": 0.98},
+    )
+    reconcile_totals(no_ro)
+    assert no_ro.round_off is None
+    ok, reasons, _unc = evaluate_auto_create(no_ro, threshold=0.80)
+    assert ok is False
+    assert any("501.44" in r and "501.00" in r for r in reasons)
+
+    # Exceeds ±₹1.00 limit: rejected by both reconcile_totals and evaluate_auto_create
+    big_ro = BillExtractionResult(
+        party_name="Big Round Store",
+        bill_number="BIGRO-1",
+        issue_date="2026-12-29",
+        line_items=[
+            ExtractedLineItem(description="Item", qty=1, rate=100.0, gst_percent=0.0, amount=100.0, confidence=0.98),
+        ],
+        subtotal=100.0,
+        tax=0.0,
+        round_off=-1.50,
+        total=98.50,
+        field_confidence={"party_name": 0.98, "issue_date": 0.98, "line_items": 0.98, "tax": 0.98, "total": 0.98},
+    )
+    reconcile_totals(big_ro)
+    assert big_ro.totals_reconciled is False
+    assert "±₹1.00" in big_ro.totals_mismatch_note
+    ok2, reasons2, _unc2 = evaluate_auto_create(big_ro, threshold=0.80)
+    assert ok2 is False
+    assert any("±₹1.00" in r for r in reasons2)
+
+    # Parser clamps strictly to [-100, 100]
+    assert parse_signed_round_off_to_paise("-1.50") == -100
+    assert parse_signed_round_off_to_paise("+2.75") == 100
+    assert parse_signed_round_off_to_paise("-0.44") == -44
+    assert parse_signed_round_off_to_paise("0.30") == 30
+    assert parse_signed_round_off_to_paise("") == 0
+
+
+def test_printed_tax_mismatch_flags_tax_field_without_silently_correcting(monkeypatch):
+    bad_tax = BillExtractionResult(
+        party_name="Demo General Stores",
+        bill_number="TAX-BAD-1",
+        issue_date="2026-12-29",
+        line_items=[
+            ExtractedLineItem(description="A4 Notebook", qty=2, rate=55.0, gst_percent=12.0, amount=110.0, confidence=0.98),
+            ExtractedLineItem(description="Ball Pen", qty=3, rate=10.0, gst_percent=12.0, amount=30.0, confidence=0.98),
+            ExtractedLineItem(description="USB Cable", qty=1, rate=180.0, gst_percent=18.0, amount=180.0, confidence=0.98),
+            ExtractedLineItem(description="Tea Pack", qty=1, rate=145.0, gst_percent=5.0, amount=145.0, confidence=0.98),
+        ],
+        subtotal=465.0,
+        tax=80.44,
+        discount=20.0,
+        round_off=-0.44,
+        total=501.0,
+        field_confidence={"party_name": 0.98, "issue_date": 0.98, "line_items": 0.98, "tax": 0.98, "total": 0.98},
+    )
+    reconcile_totals(bad_tax)
+    assert bad_tax.tax == 80.44  # NEVER silently overwritten!
+    assert bad_tax.totals_reconciled is False
+    assert bad_tax.field_confidence["tax"] <= 0.35
+    assert "Tax mismatch" in bad_tax.totals_mismatch_note
+
+    ok, reasons, unc = evaluate_auto_create(bad_tax, threshold=0.80)
+    assert ok is False
+    assert unc["tax"] is True
+    assert any("tax mismatch" in r.lower() for r in reasons)
+
+    # End-to-end via process_scanned_bill
+    _reset_db()
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+    bad_payload = {
+        "party_name": "Demo General Stores",
+        "gstin": "29ABCDE1234F1Z5",
+        "phone": "080-5550-0100",
+        "buyer_phone": "",
+        "address": "Mysuru",
+        "buyer_name": "",
+        "buyer_gstin": "",
+        "bill_number": "TAX-BAD-2",
+        "issue_date": "2026-12-29",
+        "due_date": None,
+        "line_items": [
+            {"description": "A4 Notebook", "qty": 2.0, "rate": 55.0, "gst_percent": 12.0, "amount": 110.0, "confidence": 0.98},
+            {"description": "Ball Pen", "qty": 3.0, "rate": 10.0, "gst_percent": 12.0, "amount": 30.0, "confidence": 0.98},
+            {"description": "USB Cable", "qty": 1.0, "rate": 180.0, "gst_percent": 18.0, "amount": 180.0, "confidence": 0.98},
+            {"description": "Tea Pack", "qty": 1.0, "rate": 145.0, "gst_percent": 5.0, "amount": 145.0, "confidence": 0.98},
+        ],
+        "subtotal": 465.0,
+        "tax": 80.44,
+        "discount": 20.0,
+        "round_off": -0.44,
+        "total": 501.0,
+        "field_confidence": {
+            "party_name": 0.98, "gstin": 0.98, "phone": 0.98, "address": 0.98,
+            "bill_number": 0.98, "issue_date": 0.98, "due_date": 0.0,
+            "line_items": 0.98, "tax": 0.98, "total": 0.98,
+        },
+    }
+    monkeypatch.setattr("app.services.bill_extractor.litellm.completion", lambda **_kw: _mock_llm_response(bad_payload))
+    with SessionLocal() as db:
+        user = User(name="Owner", email="taxbad@example.com", password_hash="x")
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+        out = process_scanned_bill(
+            db, user, raw_bytes=_make_bill_png("TAX_BAD"), filename="bad.png", content_type="image/png", allow_llm_in_tests=True
+        )
+        assert out["outcome"] == "needs_review"
+        assert out["invoice"] is None
+        assert out["result"].tax == 80.44
+        assert out["uncertain_fields"]["tax"] is True

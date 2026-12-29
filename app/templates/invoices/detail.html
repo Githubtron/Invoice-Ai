@@ -156,6 +156,9 @@
     {% if invoice.discount_paise > 0 %}
     <div class="totals-row"><span>Discount</span><span>-{{ invoice.discount_paise | inr }}</span></div>
     {% endif %}
+    {% if invoice.round_off_paise %}
+    <div class="totals-row"><span>Round-off</span><span>{% if invoice.round_off_paise > 0 %}+{% endif %}{{ invoice.round_off_paise | inr }}</span></div>
+    {% endif %}
     <div class="totals-row totals-grand"><span>Total</span><span>{{ invoice.total_paise | inr }}</span></div>
   </div>
 

@@ -1,5 +1,6 @@
 from datetime import date, datetime, timezone
-from typing import Optional
+from decimal import Decimal, ROUND_HALF_EVEN
+from typing import Iterable, Optional
 
 from sqlalchemy import (
     Boolean,
@@ -18,6 +19,34 @@ from app.database import Base
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def compute_cgst_sgst_paise(taxable_paise: int, tax_rate: float) -> tuple[int, int]:
+    """Compute Indian intra-state CGST and SGST paise (each half of tax_rate, ROUND_HALF_EVEN)."""
+    if not taxable_paise or not tax_rate or tax_rate <= 0:
+        return 0, 0
+    half_rate = Decimal(str(tax_rate)) / Decimal("2")
+    half_tax = int(
+        (Decimal(int(taxable_paise)) * half_rate / Decimal("100")).quantize(
+            Decimal("1"), rounding=ROUND_HALF_EVEN
+        )
+    )
+    return half_tax, half_tax
+
+
+def compute_slab_tax_paise(pairs: Iterable[tuple[int, float]]) -> int:
+    """Group taxable amounts by GST slab and sum (CGST + SGST) per slab."""
+    slabs: dict[Decimal, int] = {}
+    for taxable_paise, tax_rate in pairs:
+        if not taxable_paise or not tax_rate or tax_rate <= 0:
+            continue
+        rate_dec = Decimal(str(tax_rate)).normalize()
+        slabs[rate_dec] = slabs.get(rate_dec, 0) + int(taxable_paise)
+    total_tax = 0
+    for rate_dec, taxable in slabs.items():
+        cgst, sgst = compute_cgst_sgst_paise(taxable, float(rate_dec))
+        total_tax += cgst + sgst
+    return total_tax
 
 
 class User(Base):
@@ -102,6 +131,7 @@ class Invoice(Base):
     issue_date: Mapped[date] = mapped_column(Date, nullable=False, default=date.today)
     due_date: Mapped[date] = mapped_column(Date, nullable=False, default=date.today)
     discount_paise: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    round_off_paise: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     share_token: Mapped[Optional[str]] = mapped_column(String(64), unique=True, nullable=True, index=True)
     share_token_expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
@@ -130,11 +160,11 @@ class Invoice(Base):
 
     @property
     def tax_paise(self) -> int:
-        return sum(item.tax_paise for item in self.items)
+        return compute_slab_tax_paise((item.amount_paise, item.tax_rate or 0.0) for item in self.items)
 
     @property
     def total_paise(self) -> int:
-        raw = self.subtotal_paise + self.tax_paise - (self.discount_paise or 0)
+        raw = self.subtotal_paise + self.tax_paise - (self.discount_paise or 0) + (self.round_off_paise or 0)
         return max(0, raw)
 
     @property
@@ -212,7 +242,8 @@ class InvoiceItem(Base):
 
     @property
     def tax_paise(self) -> int:
-        return int(round(self.amount_paise * (self.tax_rate or 0.0) / 100.0))
+        cgst, sgst = compute_cgst_sgst_paise(self.amount_paise, self.tax_rate or 0.0)
+        return cgst + sgst
 
     @property
     def total_paise(self) -> int:
