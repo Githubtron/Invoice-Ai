@@ -33,10 +33,11 @@ Use this exact JSON schema:
 {
   "party_name": "Seller/vendor business name (the issuer printed at the top of the bill)",
   "gstin": "15-character seller GSTIN uppercase, or empty string if absent",
-  "phone": "Seller phone number (digits/string), or empty string",
+  "phone": "Seller/vendor contact phone number (NEVER a customer, buyer, recipient, subscriber, or recharged mobile number), or empty string",
   "address": "Seller address, or empty string",
   "buyer_name": "Buyer / Bill To business name if printed, else empty string",
   "buyer_gstin": "15-character buyer GSTIN uppercase if printed, else empty string",
+  "buyer_phone": "Customer/buyer/subscriber/recharged mobile number if printed, else empty string",
   "bill_number": "Exact invoice/bill number (e.g. SK-2026-108, PH/26-27/551), or empty string",
   "issue_date": "YYYY-MM-DD or null",
   "due_date": "YYYY-MM-DD or null",
@@ -76,6 +77,8 @@ Rules:
 - For handwritten, faded thermal, or blurry bills, still extract your best reading and lower the confidence score for uncertain fields (0.0 to 1.0).
 - If a field is not visible on the bill, use "" for strings, null for dates/missing totals, 0.0 for discount, and confidence 0.0.
 - Do NOT invent items or copy Subtotal into total — always use Grand Total / Net Payable for total.
+- If tax/GST is already included in a line item price (e.g. "inclusive of GST") and printed tax is 0 (no separate tax added to the total), set gst_percent to 0.0 and tax to 0.0 so GST is not double-counted.
+- On mobile recharge, telecom, utility, or UPI/payment receipts, put any recharged/subscriber/customer mobile number in buyer_phone and leave phone as "" unless the merchant's own contact number is explicitly printed.
 """
 
 
@@ -112,6 +115,7 @@ class BillExtractionResult(BaseModel):
     address: str = ""
     buyer_name: str = ""
     buyer_gstin: str = ""
+    buyer_phone: str = ""
     bill_number: str = ""
     issue_date: Optional[str] = None
     due_date: Optional[str] = None
@@ -134,7 +138,7 @@ class BillExtractionResult(BaseModel):
     raw_text: str = ""
 
     @field_validator(
-        "party_name", "gstin", "phone", "address", "buyer_name", "buyer_gstin", "bill_number",
+        "party_name", "gstin", "phone", "address", "buyer_name", "buyer_gstin", "buyer_phone", "bill_number",
         mode="before",
     )
     @classmethod
@@ -197,6 +201,7 @@ class BillExtractionResult(BaseModel):
             "address": self.address,
             "buyer_name": self.buyer_name,
             "buyer_gstin": self.buyer_gstin,
+            "buyer_phone": self.buyer_phone,
             "invoice_number": self.bill_number,
             "issue_date": self.issue_date or "",
             "due_date": self.due_date or "",
@@ -223,6 +228,69 @@ class BillExtractionResult(BaseModel):
 
 def compute_image_hash(file_bytes: bytes) -> str:
     return hashlib.sha256(file_bytes).hexdigest()
+
+
+_RECHARGE_CONTEXT_RE = re.compile(
+    r"\b(mobile\s+recharg\w*|recharg\w*\s+(?:amount|successful|plan|bill)|prepaid|postpaid|dth\s+recharg\w*|subscriber\s+(?:id|no|number)|recharged\s+(?:mobile|number))\b",
+    re.IGNORECASE,
+)
+_VENDOR_CONTACT_RE = re.compile(
+    r"\b(helpline|customer\s*care|support\s*(?:no|number|phone)|merchant\s*phone|seller\s*phone|toll[\s-]?free)\b",
+    re.IGNORECASE,
+)
+
+
+def _phone_last10(val: str) -> str:
+    digits = re.sub(r"\D", "", val or "")
+    return digits[-10:] if len(digits) >= 10 else ""
+
+
+def _normalize_inclusive_gst(result: BillExtractionResult, tolerance_rupees: float = 1.0) -> None:
+    """When printed tax is 0 and line amounts already sum to the total, clear line gst_percent to avoid double-counting."""
+    if (
+        result.tax is not None
+        and abs(result.tax) <= 0.01
+        and result.line_items
+        and result.total is not None
+        and result.total > 0
+    ):
+        base_sum = sum(it.qty * it.rate for it in result.line_items)
+        amt_sum = sum(it.amount for it in result.line_items)
+        disc_val = result.discount or 0.0
+        base_matches = abs((base_sum - disc_val) - result.total) <= tolerance_rupees
+        amt_matches = (
+            all(it.amount > 0 for it in result.line_items)
+            and abs((amt_sum - disc_val) - result.total) <= tolerance_rupees
+        )
+        if base_matches or amt_matches:
+            for it in result.line_items:
+                it.gst_percent = 0.0
+
+
+def sanitize_vendor_phone(result: BillExtractionResult) -> BillExtractionResult:
+    """Ensure a customer/subscriber/recharged mobile number is never stored as the vendor's phone."""
+    p_last = _phone_last10(result.phone)
+    b_last = _phone_last10(result.buyer_phone)
+    if p_last and b_last and p_last == b_last:
+        result.phone = ""
+        result.field_confidence["phone"] = 0.0
+        return result
+
+    if result.phone.strip():
+        blob = " ".join(
+            [result.party_name, *(it.description for it in result.line_items), result.raw_text or ""]
+        )
+        if (
+            _RECHARGE_CONTEXT_RE.search(blob)
+            and not result.gstin.strip()
+            and not result.address.strip()
+            and not _VENDOR_CONTACT_RE.search(result.raw_text or "")
+        ):
+            if not result.buyer_phone.strip():
+                result.buyer_phone = result.phone.strip()
+            result.phone = ""
+            result.field_confidence["phone"] = 0.0
+    return result
 
 
 def reconcile_totals(result: BillExtractionResult, tolerance_rupees: float = 1.0) -> BillExtractionResult:
@@ -314,6 +382,7 @@ def reconcile_totals(result: BillExtractionResult, tolerance_rupees: float = 1.0
             result.field_confidence["total"] = min(result.field_confidence.get("total", 0.5), 0.40)
             result.field_confidence["line_items"] = min(result.field_confidence.get("line_items", 0.5), 0.45)
             return result
+        _normalize_inclusive_gst(result, tolerance_rupees)
         result.totals_reconciled = True
         return result
 
@@ -326,6 +395,7 @@ def reconcile_totals(result: BillExtractionResult, tolerance_rupees: float = 1.0
         all_have_amount and abs(expected_from_amt_incl - total_val) <= tolerance_rupees
     )
     if matched:
+        _normalize_inclusive_gst(result, tolerance_rupees)
         result.totals_reconciled = True
         if result.subtotal is None and base_sum > 0:
             result.subtotal = round(base_sum, 2)
@@ -411,7 +481,9 @@ def extract_bill_with_vision_llm(
             "type": "text",
             "text": (
                 f"Extract all fields from this {len(pages)}-page bill/invoice as strict JSON. "
-                f"If tax rate is missing on a line item that clearly has tax, default GST percent is {default_tax_rate}."
+                f"If tax rate is missing on a line item that clearly has separate (exclusive) tax added to the total, "
+                f"default GST percent is {default_tax_rate}; if tax is already included in the price or printed tax is 0, "
+                f"set gst_percent to 0.0."
             ),
         }
     ]
@@ -446,7 +518,7 @@ def extract_bill_with_vision_llm(
             result.page_count = len(pages)
             result.latency_ms = round((time.perf_counter() - t0) * 1000.0, 1)
             result.raw_text = json.dumps(payload, indent=2)
-            return reconcile_totals(result)
+            return sanitize_vendor_phone(reconcile_totals(result))
         except Exception as exc:
             last_exc = exc
             if _is_rate_limit_error(exc) and attempts_left > 0:
@@ -525,7 +597,7 @@ def extract_bill_with_fallback(
         page_count=page_count,
         raw_text=raw_text,
     )
-    return reconcile_totals(result)
+    return sanitize_vendor_phone(reconcile_totals(result))
 
 
 def _lookup_cache(
@@ -552,7 +624,7 @@ def _lookup_cache(
     cached.cache_hit = True
     cached.latency_ms = 0.0
     cached.image_hash = image_hash
-    return reconcile_totals(cached)
+    return sanitize_vendor_phone(reconcile_totals(cached))
 
 
 def _store_cache(

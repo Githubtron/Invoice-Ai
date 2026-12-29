@@ -19,8 +19,10 @@ from app.services.bill_extractor import (
     ExtractedLineItem,
     extract_bill,
     reconcile_totals,
+    sanitize_vendor_phone,
 )
 from app.services.scan_automation import (
+    compute_saved_invoice_total_paise,
     detect_bill_direction,
     evaluate_auto_create,
     find_duplicate_invoice,
@@ -400,3 +402,204 @@ def test_batch_queue_statuses_progress_and_429_backoff(monkeypatch):
     # Backed off on 429 (~5.0s = 3.5 + 1.5) and paced between cloud items (2.0s)
     assert any(s >= 4.0 for s in sleeps)
     assert 2.0 in sleeps
+
+
+def test_inclusive_gst_zero_printed_tax_clears_line_gst_and_reconciles(monkeypatch):
+    # Direct unit test: tax=0, line amounts sum to total=458, one line mistakenly carries gst_percent=18
+    res = BillExtractionResult(
+        party_name="Demo Telecom Prepaid",
+        bill_number="TXN-INCL-001",
+        issue_date="2026-11-15",
+        line_items=[
+            ExtractedLineItem(description="Mobile Recharge", qty=1, rate=455.0, gst_percent=0.0, amount=455.0, confidence=0.95),
+            ExtractedLineItem(description="Platform fee (inclusive of GST)", qty=1, rate=3.0, gst_percent=18.0, amount=3.0, confidence=0.95),
+        ],
+        subtotal=458.0,
+        tax=0.0,
+        discount=0.0,
+        total=458.0,
+        field_confidence={"party_name": 0.92, "issue_date": 0.95, "line_items": 0.95, "total": 0.95},
+    )
+    reconcile_totals(res)
+    assert res.totals_reconciled is True
+    assert all(it.gst_percent == 0.0 for it in res.line_items)
+    assert compute_saved_invoice_total_paise(res) == (45800, 0, 45800)
+
+    # End-to-end via process_scanned_bill
+    _reset_db()
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+    payload = {
+        "party_name": "Demo Telecom Prepaid",
+        "gstin": "",
+        "phone": "",
+        "buyer_phone": "9000012345",
+        "address": "",
+        "buyer_name": "",
+        "buyer_gstin": "",
+        "bill_number": "TXN-INCL-002",
+        "issue_date": "2026-11-15",
+        "due_date": None,
+        "line_items": [
+            {"description": "Mobile Recharge", "qty": 1.0, "rate": 455.0, "gst_percent": 0.0, "amount": 455.0, "confidence": 0.95},
+            {"description": "Platform fee", "qty": 1.0, "rate": 3.0, "gst_percent": 18.0, "amount": 3.0, "confidence": 0.95},
+        ],
+        "subtotal": 458.0,
+        "tax": 0.0,
+        "discount": 0.0,
+        "total": 458.0,
+        "field_confidence": {
+            "party_name": 0.92, "gstin": 0.0, "phone": 0.0, "address": 0.0,
+            "bill_number": 0.95, "issue_date": 0.95, "due_date": 0.0, "line_items": 0.95, "total": 0.95,
+        },
+    }
+    monkeypatch.setattr("app.services.bill_extractor.litellm.completion", lambda **_kw: _mock_llm_response(payload))
+
+    with SessionLocal() as db:
+        user = User(name="Owner", email="incl@example.com", password_hash="x", business_name="My Shop")
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+
+        out = process_scanned_bill(
+            db, user, raw_bytes=_make_bill_png("INCL_GST"), filename="incl.png", content_type="image/png", allow_llm_in_tests=True
+        )
+        assert out["outcome"] == "auto_created"
+        inv = out["invoice"]
+        assert inv.is_draft is True
+        assert inv.subtotal_paise == 45800
+        assert inv.tax_paise == 0
+        assert inv.total_paise == 45800
+
+
+def test_safety_gate_blocks_when_saved_invoice_total_differs_from_scanned_total(monkeypatch):
+    # Case A: Reconciled extraction with tax=180 & total=1180, but line item has gst_percent=0.0 (saved total = 1000)
+    res_a = BillExtractionResult(
+        party_name="Tax Gap Store",
+        bill_number="GAP-1",
+        issue_date="2026-11-15",
+        line_items=[
+            ExtractedLineItem(description="Widget", qty=1, rate=1000.0, gst_percent=0.0, amount=1000.0, confidence=0.95),
+        ],
+        subtotal=1000.0,
+        tax=180.0,
+        discount=0.0,
+        total=1180.0,
+        totals_reconciled=True,
+        field_confidence={"party_name": 0.95, "issue_date": 0.95, "line_items": 0.95, "total": 0.95},
+    )
+    ok_a, reasons_a, unc_a = evaluate_auto_create(res_a, threshold=0.80)
+    assert ok_a is False
+    assert unc_a["total"] is True and unc_a["line_items"] is True
+    assert any("saved invoice total" in r.lower() and "scanned total" in r.lower() for r in reasons_a)
+
+    # Case B: Scanned total 458.00 with un-normalized line gst_percent=18 on 3.00 -> saved 458.54 != 458.00
+    res_b = BillExtractionResult(
+        party_name="Fee Gap Telecom",
+        bill_number="GAP-2",
+        issue_date="2026-11-15",
+        line_items=[
+            ExtractedLineItem(description="Recharge", qty=1, rate=455.0, gst_percent=0.0, amount=455.0, confidence=0.95),
+            ExtractedLineItem(description="Platform fee", qty=1, rate=3.0, gst_percent=18.0, amount=3.0, confidence=0.95),
+        ],
+        subtotal=458.0,
+        tax=0.0,
+        discount=0.0,
+        total=458.0,
+        totals_reconciled=True,
+        field_confidence={"party_name": 0.95, "issue_date": 0.95, "line_items": 0.95, "total": 0.95},
+    )
+    ok_b, reasons_b, _unc_b = evaluate_auto_create(res_b, threshold=0.80)
+    assert ok_b is False
+    assert any("458.54" in r and "458.00" in r for r in reasons_b)
+
+    # Case C: End-to-end process_scanned_bill blocks auto-create when line gst_percent=0 disagrees with tax=180
+    _reset_db()
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+    gap_payload = _good_payload(bill_no="GAP-3", subtotal=1000.0, tax=180.0, total=1180.0)
+    gap_payload["line_items"][0]["gst_percent"] = 0.0
+    monkeypatch.setattr("app.services.bill_extractor.litellm.completion", lambda **_kw: _mock_llm_response(gap_payload))
+
+    with SessionLocal() as db:
+        user = User(name="Owner", email="gap@example.com", password_hash="x", business_name="My Shop")
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+
+        out = process_scanned_bill(
+            db, user, raw_bytes=_make_bill_png("GAP_E2E"), filename="gap.png", content_type="image/png", allow_llm_in_tests=True
+        )
+        assert out["outcome"] == "needs_review"
+        assert out["invoice"] is None
+        assert any("saved invoice total" in r.lower() for r in out["blocking_reasons"])
+
+
+def test_recharge_receipt_does_not_save_recharged_mobile_as_vendor_phone(monkeypatch):
+    _reset_db()
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+
+    # Case A: LLM mistakenly puts recharged mobile (dummy 9000012345) into `phone`
+    recharge_payload = {
+        "party_name": "Demo Telecom Prepaid",
+        "gstin": "",
+        "phone": "9000012345",
+        "buyer_phone": "",
+        "address": "",
+        "buyer_name": "",
+        "buyer_gstin": "",
+        "bill_number": "RCH-101",
+        "issue_date": "2026-11-15",
+        "due_date": None,
+        "line_items": [
+            {"description": "Mobile Recharge", "qty": 1.0, "rate": 455.0, "gst_percent": 0.0, "amount": 455.0, "confidence": 0.95},
+            {"description": "Platform fee", "qty": 1.0, "rate": 3.0, "gst_percent": 0.0, "amount": 3.0, "confidence": 0.95},
+        ],
+        "subtotal": 458.0,
+        "tax": 0.0,
+        "discount": 0.0,
+        "total": 458.0,
+        "field_confidence": {
+            "party_name": 0.92, "gstin": 0.0, "phone": 0.90, "address": 0.0,
+            "bill_number": 0.95, "issue_date": 0.95, "due_date": 0.0, "line_items": 0.95, "total": 0.95,
+        },
+    }
+    monkeypatch.setattr("app.services.bill_extractor.litellm.completion", lambda **_kw: _mock_llm_response(recharge_payload))
+
+    with SessionLocal() as db:
+        user = User(name="Owner", email="rch@example.com", password_hash="x", business_name="My Shop")
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+
+        out_a = process_scanned_bill(
+            db, user, raw_bytes=_make_bill_png("RCH_A"), filename="rch_a.png", content_type="image/png", allow_llm_in_tests=True
+        )
+        assert out_a["outcome"] == "auto_created"
+        assert out_a["result"].phone == ""
+        assert out_a["result"].buyer_phone == "9000012345"
+        assert out_a["matched_customer"].phone is None
+
+        # Case B: LLM correctly places recharged mobile in buyer_phone and leaves phone empty
+        recharge_payload_b = dict(recharge_payload, bill_number="RCH-102", phone="", buyer_phone="9000012345")
+        monkeypatch.setattr("app.services.bill_extractor.litellm.completion", lambda **_kw: _mock_llm_response(recharge_payload_b))
+        out_b = process_scanned_bill(
+            db, user, raw_bytes=_make_bill_png("RCH_B"), filename="rch_b.png", content_type="image/png", allow_llm_in_tests=True
+        )
+        assert out_b["outcome"] == "auto_created"
+        assert out_b["matched_customer"].phone is None
+
+        # Case C: Regular vendor invoice keeps vendor phone (dummy 9000099999)
+        vendor_payload = _good_payload(party="Sharma Kirana Store", bill_no="SK-900")
+        vendor_payload["phone"] = "9000099999"
+        monkeypatch.setattr("app.services.bill_extractor.litellm.completion", lambda **_kw: _mock_llm_response(vendor_payload))
+        out_c = process_scanned_bill(
+            db, user, raw_bytes=_make_bill_png("VEND_C"), filename="vend_c.png", content_type="image/png", allow_llm_in_tests=True
+        )
+        assert out_c["outcome"] == "auto_created"
+        assert out_c["result"].phone == "9000099999"
+        assert out_c["matched_customer"].phone == "9000099999"
+
+    # Direct unit test: matching phone & buyer_phone clears vendor phone
+    dup_phone = sanitize_vendor_phone(
+        BillExtractionResult(party_name="Any Vendor", phone="+91 9000012345", buyer_phone="9000012345")
+    )
+    assert dup_phone.phone == ""

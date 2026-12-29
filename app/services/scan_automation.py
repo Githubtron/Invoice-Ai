@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.models import Customer, Invoice, InvoiceItem, Item, ScanRecord, User
-from app.services.bill_extractor import BillExtractionResult, extract_bill
+from app.services.bill_extractor import BillExtractionResult, extract_bill, sanitize_vendor_phone
 from app.services.categorizer import predict_category
 from app.services.customer_matcher import (
     match_customer,
@@ -145,11 +145,29 @@ def compute_overall_confidence(result: BillExtractionResult) -> float:
     return round(min(vals) * 0.5 + (sum(vals) / len(vals)) * 0.5, 3)
 
 
+def compute_saved_invoice_total_paise(result: BillExtractionResult) -> tuple[int, int, int]:
+    """Compute (subtotal_paise, tax_paise, total_paise) exactly as the saved Invoice/InvoiceItem rows will."""
+    discount_paise = parse_rupees_to_paise(result.discount or 0.0)
+    subtotal_paise = 0
+    tax_paise = 0
+    for it in result.line_items:
+        qty = max(0.01, float(it.qty))
+        unit_price_paise = parse_rupees_to_paise(f"{it.rate:.2f}")
+        tax_rate = max(0.0, min(100.0, float(it.gst_percent)))
+        amt_paise = int(round(qty * unit_price_paise))
+        line_tax_paise = int(round(amt_paise * tax_rate / 100.0))
+        subtotal_paise += amt_paise
+        tax_paise += line_tax_paise
+    total_paise = max(0, subtotal_paise + tax_paise - discount_paise)
+    return subtotal_paise, tax_paise, total_paise
+
+
 def evaluate_auto_create(
     result: BillExtractionResult,
     *,
     threshold: float = 0.80,
     duplicate_invoice: Invoice | None = None,
+    max_total_diff_paise: int = 1,
 ) -> tuple[bool, list[str], dict[str, bool]]:
     """Enforce strict safety rules for auto-creating a DRAFT invoice from a scan."""
     reasons: list[str] = []
@@ -204,6 +222,17 @@ def evaluate_auto_create(
     if result.bill_number and fc.get("bill_number", 1.0) < threshold:
         uncertain["bill_number"] = True
 
+    if result.line_items and result.total is not None and result.total > 0:
+        _sub_p, _tax_p, saved_total_paise = compute_saved_invoice_total_paise(result)
+        scanned_total_paise = int(round(result.total * 100))
+        if abs(saved_total_paise - scanned_total_paise) > max_total_diff_paise:
+            reasons.append(
+                f"Saved invoice total (₹{saved_total_paise / 100:,.2f}) differs from "
+                f"scanned total (₹{scanned_total_paise / 100:,.2f})."
+            )
+            uncertain["total"] = True
+            uncertain["line_items"] = True
+
     return (len(reasons) == 0), reasons, uncertain
 
 
@@ -234,6 +263,7 @@ def process_scanned_bill(
         max_rate_limit_retries=max_rate_limit_retries,
     )
 
+    result = sanitize_vendor_phone(result)
     direction, cp_name, cp_gstin = detect_bill_direction(result, user)
     result.direction = direction  # type: ignore[assignment]
     if cp_name and not result.party_name:
@@ -252,7 +282,7 @@ def process_scanned_bill(
         customers,
         party_name=cp_name or result.party_name,
         gstin=cp_gstin or result.gstin,
-        phone=result.phone if direction == "purchase" else "",
+        phone=result.phone if direction == "purchase" else result.buyer_phone,
     )
 
     # Enrich line items with catalogue match + ML category
@@ -320,7 +350,7 @@ def process_scanned_bill(
             new_cust = Customer(
                 user_id=user.id,
                 name=(cp_name or result.party_name).strip(),
-                phone=(result.phone.strip() or None) if direction == "purchase" else None,
+                phone=(result.phone.strip() or None) if direction == "purchase" else (result.buyer_phone.strip() or None),
                 address=(result.address.strip() or None) if direction == "purchase" else None,
                 gst_number=(cp_gstin or result.gstin).strip().upper() or None,
             )

@@ -17,3 +17,6 @@ uploads/
 ml/model.pkl
 playwright-report/
 test-results/
+
+# Real bill photos (local only)
+tests/scan_samples/real/
