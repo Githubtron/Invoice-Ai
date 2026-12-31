@@ -11,8 +11,10 @@ from app.models import Invoice, PaymentAttempt, PaymentOrder, ReminderLog, User
 from app.routes.dashboard import render_app_page
 from app.services.reminder_service import (
     build_whatsapp_reminder_url,
+    get_test_recipient,
     is_smtp_configured,
     process_overdue_reminders,
+    reminder_already_sent,
     send_invoice_reminder,
 )
 
@@ -47,6 +49,7 @@ def reminders_page(
                 {
                     "invoice": inv,
                     "wa_url": build_whatsapp_reminder_url(inv, user, pay_url),
+                    "already_sent": reminder_already_sent(db, inv) is not None,
                 }
             )
 
@@ -66,6 +69,7 @@ def reminders_page(
         context={
             "breadcrumbs": [{"label": "Dashboard", "href": "/dashboard"}, {"label": "Reminders"}],
             "smtp_configured": is_smtp_configured(),
+            "test_recipient": get_test_recipient(),
             "overdue_rows": overdue_rows,
             "logs": logs,
         },
@@ -98,8 +102,10 @@ def send_single_reminder(
     base_url = str(request.base_url).rstrip("/")
     log = send_invoice_reminder(db, user, inv, base_url=base_url, sent_by="manual")
     resp = RedirectResponse(url="/reminders", status_code=303)
-    if log.status == "sent":
-        add_flash(resp, f"Reminder emailed to {inv.customer.name} for {inv.invoice_number}.", "success")
+    if log is None:
+        add_flash(resp, f"Reminder already sent for {inv.invoice_number} — duplicate skipped.", "info")
+    elif log.status == "sent":
+        add_flash(resp, f"Reminder emailed to {log.recipient} for {inv.invoice_number}.", "success")
     elif log.status == "whatsapp_only":
         add_flash(
             resp,

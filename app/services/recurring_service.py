@@ -6,6 +6,7 @@ import secrets
 from datetime import date, timedelta
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from app.models import (
@@ -13,6 +14,7 @@ from app.models import (
     Invoice,
     InvoiceItem,
     RecurringInvoice,
+    RecurringInvoiceRun,
     compute_slab_tax_paise,
     utcnow,
 )
@@ -69,8 +71,23 @@ def run_recurring_invoice(
     *,
     run_date: date | None = None,
     trigger: str = "manual",
-) -> Invoice:
-    """Generate a single invoice from a recurring template and advance next_run_date."""
+) -> Invoice | None:
+    """Generate a single DRAFT invoice for rec.next_run_date, guaranteed duplicate-free across restarts."""
+    period_date = rec.next_run_date
+    existing_run = db.scalar(
+        select(RecurringInvoiceRun.id).where(
+            RecurringInvoiceRun.recurring_invoice_id == rec.id,
+            RecurringInvoiceRun.scheduled_date == period_date,
+        )
+    )
+    if existing_run is not None:
+        # Advance cursor past already-generated period so subsequent ticks don't stall
+        rec.next_run_date = advance_run_date(period_date, rec.frequency)
+        if rec.end_date is not None and rec.next_run_date > rec.end_date:
+            rec.is_active = False
+        db.commit()
+        return None
+
     issue_d = run_date or date.today()
     due_d = issue_d + timedelta(days=max(0, int(rec.due_days or 15)))
     inv_num = generate_invoice_number(db, rec.user_id)
@@ -78,6 +95,7 @@ def run_recurring_invoice(
     cust = rec.customer or db.get(Customer, rec.customer_id)
     cust_name = cust.name if cust else "Customer"
 
+    # SAFETY RULE: Recurring invoices are ALWAYS created as Drafts.
     inv = Invoice(
         user_id=rec.user_id,
         customer_id=rec.customer_id,
@@ -87,7 +105,7 @@ def run_recurring_invoice(
         discount_paise=max(0, int(rec.discount_paise or 0)),
         notes=(rec.notes or f"Generated from recurring template '{rec.template_name}' ({rec.frequency})."),
         share_token=secrets.token_urlsafe(16),
-        is_draft=not bool(rec.auto_finalize),
+        is_draft=True,
         direction="sales",
     )
 
@@ -108,24 +126,38 @@ def run_recurring_invoice(
     db.add(inv)
     db.flush()
 
+    run_entry = RecurringInvoiceRun(
+        recurring_invoice_id=rec.id,
+        scheduled_date=period_date,
+        invoice_id=inv.id,
+        trigger=trigger,
+    )
+    db.add(run_entry)
+
     rec.last_run_at = utcnow()
     rec.last_invoice_id = inv.id
     rec.run_count = int(rec.run_count or 0) + 1
-    next_dt = advance_run_date(rec.next_run_date if trigger == "scheduled" else max(rec.next_run_date, issue_d), rec.frequency)
+    next_dt = advance_run_date(
+        period_date if trigger == "scheduled" else max(period_date, issue_d),
+        rec.frequency,
+    )
     rec.next_run_date = next_dt
     if rec.end_date is not None and rec.next_run_date > rec.end_date:
         rec.is_active = False
 
-    status_word = "invoice" if not inv.is_draft else "draft"
     log_activity(
         db,
         rec.user_id,
         "recurring_created",
-        f"Recurring {status_word} {inv.invoice_number} created for {cust_name}",
-        detail=f"Template: {rec.template_name} ({rec.frequency}, {trigger})",
+        f"Recurring draft {inv.invoice_number} created for {cust_name}",
+        detail=f"Template: {rec.template_name} ({rec.frequency}, {trigger}, period {period_date.isoformat()})",
         link_url=f"/invoices/{inv.id}",
     )
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        return None
     db.refresh(inv)
     return inv
 
@@ -147,5 +179,6 @@ def process_due_recurring_invoices(db: Session, *, today: date | None = None) ->
             db.commit()
             continue
         inv = run_recurring_invoice(db, rec, run_date=ref_day, trigger="scheduled")
-        created.append(inv)
+        if inv is not None:
+            created.append(inv)
     return created

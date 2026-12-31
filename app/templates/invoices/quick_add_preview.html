@@ -1,0 +1,130 @@
+{% extends "base.html" %}
+{% block title %}Confirm Quick-Add Draft — InvoiceAI{% endblock %}
+
+{% block page_header %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Preview &amp; Confirm Draft</h1>
+    <p class="page-subtitle">Nothing has been saved yet. Review the extracted details and click <strong>Confirm &amp; Save Draft</strong>.</p>
+  </div>
+  <a href="/dashboard" class="btn btn-secondary">Cancel</a>
+</div>
+{% endblock %}
+
+{% block content %}
+<div class="alert alert-warning" role="status" style="margin-bottom: 1rem; background: #eff6ff; border-color: #93c5fd; color: #1e3a8a;">
+  <strong>Prompt:</strong> "{{ preview.prompt_text }}"
+  &middot; Parsed via: <strong>{{ 'AI (' + preview.spec.model_used + ')' if preview.spec.extractor_used == 'llm' else 'Offline Parser' }}</strong>
+  {% if preview.spec.warnings %}
+    <ul style="margin: 0.35rem 0 0; padding-left: 1.2rem;">
+      {% for w in preview.spec.warnings %}<li>{{ w }}</li>{% endfor %}
+    </ul>
+  {% endif %}
+</div>
+
+<form method="post" action="/invoices/quick-add/confirm" class="card form-stack">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="prompt_text" value="{{ preview.prompt_text }}">
+
+  <div class="grid-2">
+    <div class="form-group">
+      <label for="qa-customer" class="form-label">Existing Customer</label>
+      <select id="qa-customer" name="customer_id" class="form-control">
+        <option value="">-- Create new customer below --</option>
+        {% for c in preview.customers %}
+        <option value="{{ c.id }}" {% if preview.matched_customer and preview.matched_customer.id == c.id %}selected{% endif %}>
+          {{ c.name }}{% if c.phone %} ({{ c.phone }}){% endif %}
+        </option>
+        {% endfor %}
+      </select>
+      {% if preview.matched_customer %}
+        <div class="form-hint" style="color: var(--success);">
+          Matched existing customer by {{ preview.match_reason }}{% if preview.match_reason == 'name' %} ({{ preview.match_score }}%){% endif %}.
+        </div>
+      {% endif %}
+    </div>
+
+    <div class="form-group">
+      <label for="qa-new-cust" class="form-label">Or New Customer Name</label>
+      <input
+        id="qa-new-cust"
+        name="new_customer_name"
+        type="text"
+        class="form-control"
+        value="{{ '' if preview.matched_customer else preview.spec.customer_name }}"
+        placeholder="e.g., Mehta Tech"
+      >
+    </div>
+  </div>
+
+  <div class="grid-3">
+    <div class="form-group">
+      <label for="qa-issue" class="form-label">Issue Date</label>
+      <input id="qa-issue" name="issue_date" type="date" class="form-control" value="{{ preview.issue_date }}" required>
+    </div>
+    <div class="form-group">
+      <label for="qa-due" class="form-label">Due Date</label>
+      <input id="qa-due" name="due_date" type="date" class="form-control" value="{{ preview.due_date }}" required>
+    </div>
+    <div class="form-group">
+      <label for="qa-disc" class="form-label">Discount (₹)</label>
+      <input id="qa-disc" name="discount_rupees" type="number" step="0.01" min="0" class="form-control" value="{{ '%.2f'|format(preview.discount_paise / 100) }}">
+    </div>
+  </div>
+
+  <div class="form-group">
+    <label for="qa-dir" class="form-label">Direction</label>
+    <select id="qa-dir" name="direction" class="form-control" style="max-width: 260px;">
+      <option value="sales" {% if preview.spec.direction == 'sales' %}selected{% endif %}>Sales Invoice (Issued)</option>
+      <option value="purchase" {% if preview.spec.direction == 'purchase' %}selected{% endif %}>Purchase / Expense (Received)</option>
+    </select>
+  </div>
+
+  <div>
+    <h2 class="card-title">Line Items</h2>
+    {% for ln in preview.lines %}
+    <div class="line-item-row" style="grid-template-columns: 2fr 1.1fr 0.7fr 1fr 0.8fr; margin-bottom: 0.5rem;">
+      <div class="form-group">
+        <label class="form-label">Description</label>
+        <input name="item_description" type="text" class="form-control" value="{{ ln.description }}" required>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Category</label>
+        <input name="item_category" type="text" class="form-control" value="{{ ln.category }}">
+      </div>
+      <div class="form-group">
+        <label class="form-label">Qty</label>
+        <input name="item_quantity" type="number" step="0.01" min="0.01" class="form-control" value="{{ ln.quantity }}" required>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Rate (₹)</label>
+        <input name="item_price" type="number" step="0.01" min="0" class="form-control" value="{{ ln.unit_price }}" required>
+      </div>
+      <div class="form-group">
+        <label class="form-label">GST %</label>
+        <input name="item_tax" type="number" step="0.5" min="0" max="100" class="form-control" value="{{ ln.tax_rate }}">
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+
+  <div class="totals-box">
+    <div class="totals-row"><span>Estimated Subtotal</span><span>{{ preview.subtotal_paise | inr }}</span></div>
+    <div class="totals-row"><span>Estimated GST</span><span>{{ preview.tax_paise | inr }}</span></div>
+    {% if preview.discount_paise > 0 %}
+    <div class="totals-row"><span>Discount</span><span>-{{ preview.discount_paise | inr }}</span></div>
+    {% endif %}
+    <div class="totals-row totals-grand"><span>Estimated Total</span><span>{{ preview.total_paise | inr }}</span></div>
+  </div>
+
+  <div class="form-group">
+    <label for="qa-notes" class="form-label">Notes</label>
+    <input id="qa-notes" name="notes" type="text" class="form-control" value="{{ preview.spec.notes or ('Created as draft from quick-add: \"' + preview.prompt_text + '\"') }}">
+  </div>
+
+  <div class="action-row">
+    <button type="submit" class="btn">Confirm &amp; Save Draft</button>
+    <a href="/dashboard" class="btn btn-secondary">Cancel</a>
+  </div>
+</form>
+{% endblock %}

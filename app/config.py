@@ -37,6 +37,7 @@ class Settings:
     smtp_password: str = os.getenv("SMTP_PASSWORD", "")
     smtp_from: str = os.getenv("SMTP_FROM", "")
     smtp_use_tls: bool = os.getenv("SMTP_USE_TLS", "true").lower() in ("1", "true", "yes")
+    smtp_test_recipient: str = os.getenv("SMTP_TEST_RECIPIENT", "")
     reminder_cooldown_days: int = int(os.getenv("REMINDER_COOLDOWN_DAYS", "3") or "3")
 
 

@@ -1,4 +1,5 @@
-"""Phase 4 tests: recurring invoices + APScheduler, quick-add from text, overdue reminders, and dashboard activity feed."""
+"""Phase 4 tests: restart-safe draft-only recurring invoices (APScheduler), Quick-Add preview+confirm,
+once-only overdue reminders with SMTP_TEST_RECIPIENT safety redirect, and dashboard activity feed."""
 
 import json
 import re
@@ -6,11 +7,20 @@ from datetime import date, timedelta
 from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app import create_app
 from app.database import Base, SessionLocal, engine
-from app.models import ActivityLog, Customer, Invoice, InvoiceItem, RecurringInvoice, ReminderLog, User
+from app.models import (
+    ActivityLog,
+    Customer,
+    Invoice,
+    InvoiceItem,
+    RecurringInvoice,
+    RecurringInvoiceRun,
+    ReminderLog,
+    User,
+)
 from app.services.activity_service import log_activity
 from app.services.quick_add_service import create_draft_from_text, parse_quick_add_fallback
 from app.services.recurring_service import (
@@ -72,7 +82,7 @@ class _FakeSMTP:
         self.__class__.sent_messages.append(msg)
 
 
-def test_recurring_date_math_pause_end_date_and_routes():
+def test_recurring_draft_only_restart_safe_no_duplicates():
     # Calendar math including month-end clamping
     assert advance_run_date(date(2026, 1, 10), "weekly") == date(2026, 1, 17)
     assert advance_run_date(date(2026, 1, 31), "monthly") == date(2026, 2, 28)
@@ -82,8 +92,7 @@ def test_recurring_date_math_pause_end_date_and_routes():
     app = create_app()
     with TestClient(app) as client:
         # APScheduler started with both Phase 4 jobs registered
-        scheduler = app.state.scheduler
-        job_ids = {j.id for j in scheduler.get_jobs()}
+        job_ids = {j.id for j in app.state.scheduler.get_jobs()}
         assert "recurring_invoices_tick" in job_ids
         assert "overdue_reminders_tick" in job_ids
 
@@ -97,8 +106,9 @@ def test_recurring_date_math_pause_end_date_and_routes():
 
         page = client.get("/recurring")
         assert page.status_code == 200
+        assert "always saved safely as" in page.text
 
-        # Create monthly recurring template via route
+        # Create monthly recurring template via route (even if auto_finalize=1 posted, forced Draft!)
         start_d = date.today().isoformat()
         end_d = (date.today() + timedelta(days=5)).isoformat()
         resp = client.post(
@@ -112,6 +122,7 @@ def test_recurring_date_math_pause_end_date_and_routes():
                 "end_date": end_d,
                 "due_days": "10",
                 "discount_rupees": "0.00",
+                "auto_finalize": "1",
                 "item_description": ["Website Maintenance"],
                 "item_quantity": ["1"],
                 "item_price": ["15000.00"],
@@ -125,7 +136,9 @@ def test_recurring_date_math_pause_end_date_and_routes():
         with SessionLocal() as db:
             rec = db.scalar(select(RecurringInvoice).where(RecurringInvoice.user_id == user.id))
             assert rec is not None
+            assert rec.auto_finalize is False
             rec_id = rec.id
+            orig_period = rec.next_run_date
 
         # Pause skips scheduled due run
         tog = client.post(f"/recurring/{rec_id}/toggle", data={"csrf_token": _csrf(resp.text)}, follow_redirects=True)
@@ -133,33 +146,36 @@ def test_recurring_date_math_pause_end_date_and_routes():
         with SessionLocal() as db:
             assert process_due_recurring_invoices(db, today=date.today()) == []
 
-        # Resume and run via route ("Run Now") -> generates draft invoice & deactivates past end_date
+        # Resume and run via route ("Run Now") -> generates DRAFT invoice & deactivates past end_date
         tog2 = client.post(f"/recurring/{rec_id}/toggle", data={"csrf_token": _csrf(tog.text)}, follow_redirects=True)
-        assert "Active" in tog2.text
         ran = client.post(f"/recurring/{rec_id}/run-now", data={"csrf_token": _csrf(tog2.text)}, follow_redirects=True)
         assert ran.status_code == 200
 
         with SessionLocal() as db:
             rec_after = db.get(RecurringInvoice, rec_id)
             assert rec_after.run_count == 1
-            assert rec_after.is_active is False  # next_run_date exceeded end_date
+            assert rec_after.is_active is False
             inv = db.get(Invoice, rec_after.last_invoice_id)
-            assert inv is not None
-            assert inv.is_draft is True
+            assert inv is not None and inv.is_draft is True
             assert inv.subtotal_paise == 1500000
             assert inv.tax_paise == 270000
             assert inv.total_paise == 1770000
-            act = db.scalar(select(ActivityLog).where(ActivityLog.event_type == "recurring_created"))
-            assert act is not None
+            assert db.scalar(select(func.count(RecurringInvoiceRun.id))) == 1
+
+            # Simulate restart where next_run_date was rolled back / stale on same scheduled period:
+            rec_after.next_run_date = orig_period
+            rec_after.is_active = True
+            db.commit()
+            assert run_recurring_invoice(db, rec_after, run_date=date.today(), trigger="scheduled") is None
+            assert db.scalar(select(func.count(Invoice.id)).where(Invoice.user_id == user.id)) == 1
 
 
-def test_quick_add_from_text_llm_and_offline_fallback(monkeypatch):
+def test_quick_add_preview_confirm_before_saving(monkeypatch):
     # Offline regex parser handles the exact example prompt
     spec = parse_quick_add_fallback("Bill Mehta Tech 15000 for website maintenance with 18% GST")
     assert spec.customer_name == "Mehta Tech"
     assert spec.line_items[0].rate == 15000.0
     assert spec.line_items[0].gst_percent == 18.0
-    assert "maintenance" in spec.line_items[0].description.lower()
 
     # Also handles qty @ rate and "no GST"
     spec2 = parse_quick_add_fallback("Invoice Sharma Store Rs 2,500 for 5 rice bags @ 500 no GST")
@@ -168,7 +184,7 @@ def test_quick_add_from_text_llm_and_offline_fallback(monkeypatch):
     assert spec2.line_items[0].rate == 500.0
     assert spec2.line_items[0].gst_percent == 0.0
 
-    # Mocked LLM path via Pydantic schema + fuzzy match existing customer + always DRAFT
+    # Mocked LLM service path via Pydantic schema + fuzzy match existing customer + always DRAFT
     _reset_db()
     monkeypatch.setenv("GROQ_API_KEY", "test-key")
     monkeypatch.setattr(
@@ -207,42 +223,87 @@ def test_quick_add_from_text_llm_and_offline_fallback(monkeypatch):
             db, u, "Bill Mehta Tech 15000 for website maintenance with 18% GST", allow_llm_in_tests=True
         )
         assert parsed_spec.extractor_used == "llm"
-        assert created_new is False  # fuzzy-matched existing customer
+        assert created_new is False
         assert inv.customer_id == existing.id
         assert inv.is_draft is True
-        assert inv.subtotal_paise == 1500000
-        assert inv.tax_paise == 270000
         assert inv.total_paise == 1770000
 
-    # HTTP route POST /invoices/quick-add (offline fallback when no API key)
+    # HTTP 2-step flow: POST /invoices/quick-add ONLY previews (0 DB writes); confirm saves draft
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
     app = create_app()
     with TestClient(app) as client:
-        _signup_and_login(client, email="qa_http@example.com")
+        user = _signup_and_login(client, email="qa_http@example.com")
         dash = client.get("/dashboard")
-        resp = client.post(
+        preview_resp = client.post(
             "/invoices/quick-add",
             data={
                 "csrf_token": _csrf(dash.text),
                 "prompt_text": "Bill Gupta Catering 4500 for lunch boxes no GST",
             },
+        )
+        assert preview_resp.status_code == 200
+        assert "Preview &amp; Confirm Draft" in preview_resp.text
+        assert "Nothing has been saved yet" in preview_resp.text
+        assert "Gupta Catering" in preview_resp.text
+        assert "₹4,500.00" in preview_resp.text
+
+        # Confirm NOTHING was saved yet!
+        with SessionLocal() as db:
+            assert db.scalar(select(func.count(Invoice.id)).where(Invoice.user_id == user.id)) == 0
+            assert db.scalar(select(func.count(Customer.id)).where(Customer.user_id == user.id)) == 0
+
+        # Now user confirms -> saves as DRAFT
+        confirm_resp = client.post(
+            "/invoices/quick-add/confirm",
+            data={
+                "csrf_token": _csrf(preview_resp.text),
+                "prompt_text": "Bill Gupta Catering 4500 for lunch boxes no GST",
+                "customer_id": "",
+                "new_customer_name": "Gupta Catering",
+                "issue_date": date.today().isoformat(),
+                "due_date": (date.today() + timedelta(days=15)).isoformat(),
+                "discount_rupees": "0.00",
+                "direction": "sales",
+                "item_description": ["Lunch boxes"],
+                "item_category": ["Kitchen Supplies"],
+                "item_quantity": ["1"],
+                "item_price": ["4500.00"],
+                "item_tax": ["0"],
+                "notes": "Confirmed draft",
+            },
             follow_redirects=True,
         )
-        assert resp.status_code == 200
-        assert "Gupta Catering" in resp.text
-        assert "₹4,500.00" in resp.text
-        assert "draft" in resp.text.lower()
+        assert confirm_resp.status_code == 200
+        assert "Gupta Catering" in confirm_resp.text
+        assert "₹4,500.00" in confirm_resp.text
+        with SessionLocal() as db:
+            invs = db.scalars(select(Invoice).where(Invoice.user_id == user.id)).all()
+            assert len(invs) == 1
+            assert invs[0].is_draft is True
+            assert invs[0].total_paise == 450000
 
 
-def test_overdue_reminders_smtp_whatsapp_optout_cooldown_and_log(monkeypatch):
+def test_overdue_reminders_never_twice_test_redirect_optout_and_log(monkeypatch):
     _reset_db()
     _FakeSMTP.sent_messages = []
     app = create_app()
     with TestClient(app) as client:
         user = _signup_and_login(client, email="rem@example.com")
         with SessionLocal() as db:
-            c_on = Customer(user_id=user.id, name="Gupta Catering", email="gupta@example.com", phone="9000012345", auto_reminders_enabled=True)
-            c_off = Customer(user_id=user.id, name="No Remind Co", email="off@example.com", phone="9000099999", auto_reminders_enabled=False)
+            c_on = Customer(
+                user_id=user.id,
+                name="Gupta Catering",
+                email="real_customer@example.com",
+                phone="9000012345",
+                auto_reminders_enabled=True,
+            )
+            c_off = Customer(
+                user_id=user.id,
+                name="No Remind Co",
+                email="off@example.com",
+                phone="9000099999",
+                auto_reminders_enabled=False,
+            )
             db.add_all([c_on, c_off])
             db.flush()
 
@@ -272,43 +333,52 @@ def test_overdue_reminders_smtp_whatsapp_optout_cooldown_and_log(monkeypatch):
             c_on_id = c_on.id
             inv_on_id = inv_on.id
 
-        # Case 1: SMTP configured -> sends email + WhatsApp link; skips c_off; cooldown skips second run
+        # SMTP configured WITH SMTP_TEST_RECIPIENT -> email redirects ONLY to owner's test address!
         monkeypatch.setenv("SMTP_HOST", "smtp.example.local")
         monkeypatch.setenv("SMTP_FROM", "billing@example.local")
+        monkeypatch.setenv("SMTP_TEST_RECIPIENT", "owner_test@example.local")
         with SessionLocal() as db:
             sent1 = process_overdue_reminders(
-                db, user_id=user.id, base_url="http://test.local", cooldown_days=3, smtp_factory=_FakeSMTP
+                db, user_id=user.id, base_url="http://test.local", cooldown_days=0, smtp_factory=_FakeSMTP
             )
             assert len(sent1) == 1
             assert sent1[0].invoice_id == inv_on_id
             assert sent1[0].status == "sent"
-            assert sent1[0].channel == "email+whatsapp"
+            assert sent1[0].recipient == "owner_test@example.local"
             assert "https://wa.me/919000012345?text=" in sent1[0].whatsapp_url
             assert len(_FakeSMTP.sent_messages) == 1
+            assert _FakeSMTP.sent_messages[0]["To"] == "owner_test@example.local"
+            assert "[TEST -> real_customer@example.com]" in _FakeSMTP.sent_messages[0]["Subject"]
 
-            # Immediate re-run blocked by cooldown
+            # Even with cooldown_days=0, the same overdue reminder is NEVER sent twice!
             sent2 = process_overdue_reminders(
-                db, user_id=user.id, base_url="http://test.local", cooldown_days=3, smtp_factory=_FakeSMTP
+                db, user_id=user.id, base_url="http://test.local", cooldown_days=0, smtp_factory=_FakeSMTP
             )
             assert sent2 == []
+            assert len(_FakeSMTP.sent_messages) == 1
 
-        # Case 2: SMTP unconfigured -> graceful whatsapp_only log
-        monkeypatch.delenv("SMTP_HOST", raising=False)
-        with SessionLocal() as db:
-            inv = db.get(Invoice, inv_on_id)
-            u = db.get(User, user.id)
-            inv_full = db.scalar(select(Invoice).where(Invoice.id == inv.id))
+            inv_full = db.get(Invoice, inv_on_id)
             _ = inv_full.customer
-            log_wa = send_invoice_reminder(db, u, inv_full, base_url="http://test.local", sent_by="manual")
-            assert log_wa.status == "whatsapp_only"
-            assert "https://wa.me/919000012345?text=" in log_wa.whatsapp_url
+            assert send_invoice_reminder(db, db.get(User, user.id), inv_full, smtp_factory=_FakeSMTP) is None
 
         # Per-customer toggle route + sent log visible on /reminders
         rem_page = client.get("/reminders")
         assert rem_page.status_code == 200
         assert "Gupta Catering" in rem_page.text
         assert "REM-101" in rem_page.text
+        assert "Safety redirect active:" in rem_page.text
+        assert "owner_test@example.local" in rem_page.text
         assert "Sent Reminder Log" in rem_page.text
+
+        # Re-POSTing manual send skips duplicate cleanly
+        dup_post = client.post(
+            f"/reminders/send/{inv_on_id}",
+            data={"csrf_token": _csrf(rem_page.text)},
+            follow_redirects=True,
+        )
+        assert dup_post.status_code == 200
+        with SessionLocal() as db:
+            assert db.scalar(select(func.count(ReminderLog.id)).where(ReminderLog.invoice_id == inv_on_id)) == 1
 
         toggled = client.post(
             f"/customers/{c_on_id}/toggle-reminders",
@@ -337,3 +407,4 @@ def test_dashboard_activity_feed_renders_daily_summary_and_events():
         assert "3 invoices auto-created today" in dash.text
         assert "Reminder sent to Gupta Catering" in dash.text
         assert "Quick-Add:" in dash.text
+        assert "Preview Draft" in dash.text

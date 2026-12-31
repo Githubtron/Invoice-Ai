@@ -51,6 +51,11 @@ def init_db() -> None:
         _ensure_column(conn, "invoices", "created_from_scan", "BOOLEAN NOT NULL DEFAULT 0")
         _ensure_column(conn, "invoices", "auto_created", "BOOLEAN NOT NULL DEFAULT 0")
         _ensure_column(conn, "invoices", "round_off_paise", "INTEGER NOT NULL DEFAULT 0")
+        _ensure_column(conn, "reminder_logs", "reminder_key", "VARCHAR(128)")
+        if str(conn.engine.url).startswith("sqlite"):
+            conn.exec_driver_sql(
+                "CREATE UNIQUE INDEX IF NOT EXISTS ix_reminder_logs_reminder_key ON reminder_logs (reminder_key)"
+            )
 
 
 def get_db():

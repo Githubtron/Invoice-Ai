@@ -18,6 +18,9 @@
 <div class="alert {% if smtp_configured %}alert-success{% else %}alert-warning{% endif %}" role="status" style="margin-bottom: 1rem;">
   {% if smtp_configured %}
     <strong>SMTP Email Configured:</strong> Auto-reminders will email customers with an email address and also generate a WhatsApp share link.
+    {% if test_recipient %}
+      <br><strong>Safety redirect active:</strong> All reminder emails go ONLY to <code>{{ test_recipient }}</code> (never to customers).
+    {% endif %}
   {% else %}
     <strong>SMTP Not Configured:</strong> Reminders will still be logged with one-click WhatsApp share links. Add <code>SMTP_HOST</code>, <code>SMTP_USERNAME</code>, and <code>SMTP_PASSWORD</code> in <code>.env</code> to enable email delivery.
   {% endif %}
@@ -60,10 +63,14 @@
           </td>
           <td data-label="Actions">
             <div class="action-row">
-              <form method="post" action="/reminders/send/{{ inv.id }}">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                <button type="submit" class="btn btn-sm">Send Now</button>
-              </form>
+              {% if row.already_sent %}
+                <span class="badge badge-paid">Sent</span>
+              {% else %}
+                <form method="post" action="/reminders/send/{{ inv.id }}">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                  <button type="submit" class="btn btn-sm">Send Now</button>
+                </form>
+              {% endif %}
               <a href="{{ row.wa_url }}" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">WhatsApp</a>
             </div>
           </td>

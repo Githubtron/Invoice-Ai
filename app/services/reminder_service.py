@@ -10,6 +10,7 @@ from typing import Callable
 from urllib.parse import quote
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from app.config import settings
@@ -26,7 +27,27 @@ def _smtp_config() -> dict:
         "from_addr": os.getenv("SMTP_FROM", settings.smtp_from).strip(),
         "use_tls": os.getenv("SMTP_USE_TLS", "true" if settings.smtp_use_tls else "false").lower()
         in ("1", "true", "yes"),
+        "test_recipient": os.getenv("SMTP_TEST_RECIPIENT", settings.smtp_test_recipient).strip(),
     }
+
+
+def get_test_recipient() -> str:
+    return _smtp_config()["test_recipient"]
+
+
+def build_reminder_key(invoice: Invoice) -> str:
+    """Unique idempotency key per (invoice, due_date) so the same overdue reminder is never sent twice."""
+    return f"overdue:{invoice.id}:{invoice.due_date.isoformat()}"
+
+
+def reminder_already_sent(db: Session, invoice: Invoice) -> ReminderLog | None:
+    key = build_reminder_key(invoice)
+    return db.scalar(
+        select(ReminderLog).where(
+            ReminderLog.reminder_key == key,
+            ReminderLog.status != "failed",
+        )
+    )
 
 
 def is_smtp_configured() -> bool:
@@ -92,10 +113,16 @@ def send_smtp_email(
     if not to_email:
         return False, "Customer has no email address"
 
+    actual_to = to_email
+    actual_subject = subject
+    if cfg["test_recipient"]:
+        actual_to = cfg["test_recipient"]
+        actual_subject = f"[TEST -> {to_email}] {subject}"
+
     msg = EmailMessage()
-    msg["Subject"] = subject
+    msg["Subject"] = actual_subject
     msg["From"] = cfg["from_addr"] or cfg["username"] or "noreply@invoiceai.local"
-    msg["To"] = to_email
+    msg["To"] = actual_to
     msg.set_content(body)
 
     factory = smtp_factory or smtplib.SMTP
@@ -120,7 +147,11 @@ def send_invoice_reminder(
     sent_by: str = "manual",
     smtp_factory: Callable | None = None,
     today: date | None = None,
-) -> ReminderLog:
+) -> ReminderLog | None:
+    """Send/log an overdue reminder strictly once per (invoice, due_date)."""
+    if reminder_already_sent(db, invoice) is not None:
+        return None
+
     if not invoice.share_token:
         invoice.share_token = secrets.token_urlsafe(16)
         db.flush()
@@ -134,6 +165,7 @@ def send_invoice_reminder(
     cust_email = (cust.email or "").strip() if cust else ""
     biz = user.business_name or user.name
     subject = f"Payment reminder: Invoice {invoice.invoice_number} from {biz}"
+    test_recipient = get_test_recipient()
 
     status = "whatsapp_only"
     channel = "whatsapp"
@@ -145,11 +177,13 @@ def send_invoice_reminder(
         if ok:
             status = "sent"
             channel = "email+whatsapp"
-            recipient = cust_email
+            recipient = test_recipient or cust_email
+            if test_recipient:
+                error_detail = f"Safety redirect: sent to test address {test_recipient} (not {cust_email})."
         else:
             status = "failed"
             channel = "email"
-            recipient = cust_email
+            recipient = test_recipient or cust_email
             error_detail = err
     elif is_smtp_configured() and not cust_email:
         error_detail = "No customer email on file; WhatsApp link prepared."
@@ -167,9 +201,14 @@ def send_invoice_reminder(
         whatsapp_url=wa_url,
         error_detail=error_detail,
         sent_by=sent_by,
+        reminder_key=build_reminder_key(invoice) if status != "failed" else None,
     )
     db.add(log)
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        return None
 
     cust_name = cust.name if cust else "Customer"
     log_activity(
@@ -194,10 +233,9 @@ def process_overdue_reminders(
     smtp_factory: Callable | None = None,
     today: date | None = None,
 ) -> list[ReminderLog]:
-    """Send reminders for eligible overdue invoices respecting per-customer switch & cooldown."""
+    """Send reminders for eligible overdue invoices (never twice per invoice due_date)."""
     ref_day = today or date.today()
-    cd = settings.reminder_cooldown_days if cooldown_days is None else int(cooldown_days)
-    cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=max(0, cd))
+    _ = cooldown_days  # Retained for caller compatibility; reminder_key enforces strict once-only delivery
 
     stmt = (
         select(Invoice)
@@ -222,16 +260,8 @@ def process_overdue_reminders(
             continue
         if not inv.customer or not inv.customer.auto_reminders_enabled:
             continue
-
-        if cd > 0:
-            recent = db.scalar(
-                select(ReminderLog.id).where(
-                    ReminderLog.invoice_id == inv.id,
-                    ReminderLog.created_at >= cutoff,
-                )
-            )
-            if recent is not None:
-                continue
+        if reminder_already_sent(db, inv) is not None:
+            continue
 
         owner = inv.user or db.get(User, inv.user_id)
         if not owner:
@@ -245,5 +275,6 @@ def process_overdue_reminders(
             smtp_factory=smtp_factory,
             today=ref_day,
         )
-        sent_logs.append(log)
+        if log is not None:
+            sent_logs.append(log)
     return sent_logs

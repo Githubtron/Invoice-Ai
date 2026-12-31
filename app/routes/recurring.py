@@ -99,7 +99,7 @@ async def create_recurring(
 
     discount_paise = parse_rupees_to_paise(str(form.get("discount_rupees", "0")))
     notes = str(form.get("notes", "")).strip() or None
-    auto_finalize = str(form.get("auto_finalize", "")).lower() in ("1", "true", "on", "yes")
+    auto_finalize = False  # Always create recurring invoices safely as Drafts
 
     customer = (
         db.scalar(select(Customer).where(Customer.id == int(cust_raw), Customer.user_id == user.id))
@@ -204,8 +204,10 @@ def run_recurring_now(
 
     inv = run_recurring_invoice(db, rec, trigger="manual")
     resp = RedirectResponse(url="/recurring", status_code=303)
-    kind = "draft" if inv.is_draft else "invoice"
-    add_flash(resp, f"Generated {kind} {inv.invoice_number} from '{rec.template_name}'.", "success")
+    if inv is None:
+        add_flash(resp, f"This scheduled period for '{rec.template_name}' was already generated — duplicate skipped.", "info")
+    else:
+        add_flash(resp, f"Generated draft {inv.invoice_number} from '{rec.template_name}'.", "success")
     return resp
 
 

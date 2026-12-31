@@ -16,7 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.models import Customer, Invoice, InvoiceItem, User
+from app.models import Customer, Invoice, InvoiceItem, User, compute_slab_tax_paise
 from app.services.activity_service import log_activity
 from app.services.bill_extractor import _strip_json_response
 from app.services.categorizer import predict_category
@@ -284,6 +284,74 @@ def parse_quick_add_text(
     if not api_key:
         fb.warnings.append("No Groq API key configured; used offline parser.")
     return fb
+
+
+def preview_draft_from_text(
+    db: Session,
+    user: User,
+    text: str,
+    *,
+    allow_llm_in_tests: bool = False,
+) -> dict:
+    """Parse text and return a non-persisted preview dict for user confirmation before saving."""
+    spec = parse_quick_add_text(
+        text,
+        default_tax_rate=user.default_tax_rate,
+        allow_llm_in_tests=allow_llm_in_tests,
+    )
+    customers = db.scalars(
+        select(Customer).where(Customer.user_id == user.id).order_by(Customer.name.asc())
+    ).all()
+    matched_cust, match_reason, match_score = match_customer(customers, party_name=spec.customer_name)
+
+    issue_d = date.today()
+    if spec.issue_date:
+        try:
+            issue_d = date.fromisoformat(spec.issue_date)
+        except ValueError:
+            issue_d = date.today()
+    due_d = issue_d + timedelta(days=spec.due_days)
+
+    lines: list[dict] = []
+    subtotal_paise = 0
+    slab_pairs: list[tuple[int, float]] = []
+    for it in spec.line_items:
+        desc = it.description.strip() or "Services"
+        qty = max(0.01, float(it.qty))
+        rate_paise = parse_rupees_to_paise(f"{it.rate:.2f}")
+        tax_rate = max(0.0, min(100.0, float(it.gst_percent)))
+        amt_paise = int(round(qty * rate_paise))
+        subtotal_paise += amt_paise
+        slab_pairs.append((amt_paise, tax_rate))
+        lines.append(
+            {
+                "description": desc,
+                "quantity": qty,
+                "unit_price": f"{rate_paise / 100:.2f}",
+                "tax_rate": tax_rate,
+                "amount_paise": amt_paise,
+                "category": predict_category(desc),
+            }
+        )
+    tax_paise = compute_slab_tax_paise(slab_pairs)
+    discount_paise = parse_rupees_to_paise(spec.discount)
+    total_paise = max(0, subtotal_paise + tax_paise - discount_paise)
+
+    return {
+        "prompt_text": text.strip(),
+        "spec": spec,
+        "customers": customers,
+        "matched_customer": matched_cust,
+        "match_reason": match_reason,
+        "match_score": int(round(match_score * 100)) if matched_cust else 0,
+        "lines": lines,
+        "issue_date": issue_d.isoformat(),
+        "due_date": due_d.isoformat(),
+        "subtotal_paise": subtotal_paise,
+        "tax_paise": tax_paise,
+        "discount_paise": discount_paise,
+        "total_paise": total_paise,
+    }
 
 
 def create_draft_from_text(

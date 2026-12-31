@@ -11,6 +11,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -454,6 +455,26 @@ class RecurringInvoice(Base):
     last_invoice: Mapped[Optional["Invoice"]] = relationship(foreign_keys=[last_invoice_id])
 
 
+class RecurringInvoiceRun(Base):
+    """Unique run-ledger enforcing restart-safe deduplication per (template, scheduled_date)."""
+
+    __tablename__ = "recurring_invoice_runs"
+    __table_args__ = (
+        UniqueConstraint("recurring_invoice_id", "scheduled_date", name="uq_recurring_run_period"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    recurring_invoice_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("recurring_invoices.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    scheduled_date: Mapped[date] = mapped_column(Date, nullable=False)
+    invoice_id: Mapped[Optional[int]] = mapped_column(
+        Integer, ForeignKey("invoices.id", ondelete="SET NULL"), nullable=True
+    )
+    trigger: Mapped[str] = mapped_column(String(24), nullable=False, default="scheduled")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+
+
 class ReminderLog(Base):
     """Sent log for overdue invoice reminders (email via SMTP + WhatsApp share link)."""
 
@@ -476,6 +497,7 @@ class ReminderLog(Base):
     whatsapp_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     error_detail: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     sent_by: Mapped[str] = mapped_column(String(24), nullable=False, default="auto")  # auto | manual
+    reminder_key: Mapped[Optional[str]] = mapped_column(String(128), nullable=True, unique=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False, index=True)
 
     invoice: Mapped["Invoice"] = relationship()

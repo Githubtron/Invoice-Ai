@@ -305,29 +305,113 @@ async def bulk_action(
     return resp
 
 
-@router.post("/quick-add", dependencies=[Depends(require_csrf)])
+@router.post("/quick-add", response_class=HTMLResponse, dependencies=[Depends(require_csrf)])
 def quick_add_invoice_from_text(
+    request: Request,
     prompt_text: str = Form(""),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    from app.services.quick_add_service import create_draft_from_text
+    from app.services.quick_add_service import preview_draft_from_text
 
     try:
-        inv, spec, created_cust = create_draft_from_text(db, user, prompt_text)
+        preview = preview_draft_from_text(db, user, prompt_text)
     except ValueError as exc:
         resp = RedirectResponse(url="/dashboard", status_code=303)
         add_flash(resp, str(exc), "error")
         return resp
 
-    cust_note = " (new customer added)" if created_cust else ""
-    via_note = "AI" if spec.extractor_used == "llm" else "offline parser"
-    resp = RedirectResponse(url=f"/invoices/{inv.id}", status_code=303)
-    add_flash(
-        resp,
-        f"Created draft {inv.invoice_number} via {via_note}{cust_note}. Review and finalize when ready.",
-        "success",
+    return render_app_page(
+        request,
+        "invoices/quick_add_preview.html",
+        user,
+        active_nav="dashboard",
+        context={
+            "breadcrumbs": [
+                {"label": "Dashboard", "href": "/dashboard"},
+                {"label": "Quick-Add Preview"},
+            ],
+            "preview": preview,
+        },
     )
+
+
+@router.post("/quick-add/confirm", dependencies=[Depends(require_csrf)])
+async def quick_add_confirm_draft(
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    from app.services.activity_service import log_activity
+
+    form = await request.form()
+    cust_raw = str(form.get("customer_id", "")).strip()
+    new_cust_name = str(form.get("new_customer_name", "")).strip()
+    prompt_text = str(form.get("prompt_text", "")).strip()
+    issue_d = _parse_date(str(form.get("issue_date", "")), date.today())
+    due_d = _parse_date(str(form.get("due_date", "")), issue_d + timedelta(days=15))
+    discount_paise = parse_rupees_to_paise(str(form.get("discount_rupees", "0")))
+    direction_raw = str(form.get("direction", "sales")).strip().lower()
+    direction = direction_raw if direction_raw in ("sales", "purchase") else "sales"
+    notes = str(form.get("notes", "")).strip() or None
+
+    descriptions = [str(x) for x in form.getlist("item_description")]
+    quantities = [str(x) for x in form.getlist("item_quantity")]
+    prices = [str(x) for x in form.getlist("item_price")]
+    taxes = [str(x) for x in form.getlist("item_tax")]
+    categories = [str(x) for x in form.getlist("item_category")]
+    items = build_invoice_items_from_lists(
+        descriptions, quantities, prices, taxes, categories, default_tax=user.default_tax_rate
+    )
+
+    customer = (
+        db.scalar(select(Customer).where(Customer.id == int(cust_raw), Customer.user_id == user.id))
+        if cust_raw.isdigit()
+        else None
+    )
+    created_cust = False
+    if customer is None and new_cust_name:
+        customer = Customer(user_id=user.id, name=new_cust_name)
+        db.add(customer)
+        db.flush()
+        created_cust = True
+
+    if customer is None or not items:
+        resp = RedirectResponse(url="/dashboard", status_code=303)
+        add_flash(resp, "Please choose or enter a customer and at least one item.", "error")
+        return resp
+
+    inv = Invoice(
+        user_id=user.id,
+        customer_id=customer.id,
+        invoice_number=generate_invoice_number(db, user.id),
+        issue_date=issue_d,
+        due_date=due_d,
+        discount_paise=discount_paise,
+        notes=notes or (f'Created as draft from quick-add: "{prompt_text}"' if prompt_text else None),
+        share_token=secrets.token_urlsafe(16),
+        is_draft=True,  # Always draft until user finalizes
+        direction=direction,
+    )
+    for ln in items:
+        inv.items.append(ln)
+    db.add(inv)
+    db.flush()
+
+    log_activity(
+        db,
+        user.id,
+        "quick_add_created",
+        f"Quick-add draft {inv.invoice_number} created for {customer.name}",
+        detail=(f'From text: "{prompt_text[:120]}"' if prompt_text else None),
+        link_url=f"/invoices/{inv.id}",
+    )
+    db.commit()
+    db.refresh(inv)
+
+    cust_note = " (new customer added)" if created_cust else ""
+    resp = RedirectResponse(url=f"/invoices/{inv.id}", status_code=303)
+    add_flash(resp, f"Saved draft {inv.invoice_number}{cust_note}. Review and finalize when ready.", "success")
     return resp
 
 
