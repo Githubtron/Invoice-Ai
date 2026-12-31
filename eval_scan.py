@@ -278,13 +278,19 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--fallback-only", action="store_true")
     parser.add_argument("--llm-only", action="store_true")
+    parser.add_argument("--synthetic-only", action="store_true")
+    parser.add_argument("--delay", type=float, default=None, help="Seconds to pause between live Vision LLM calls")
     parser.add_argument("--threshold", type=float, default=0.80)
     args = parser.parse_args()
 
     samples = _load_samples()
+    if args.synthetic_only:
+        samples = [s for s in samples if s[0] == "synthetic"]
     if not samples:
         print("No sample bills found under tests/scan_samples/.")
         return
+
+    delay_s = args.delay if args.delay is not None else (8.0 if len(samples) > 8 else 4.0)
 
     real_count = sum(1 for s, _, _ in samples if s == "real")
     print(f"Discovered {len(samples)} sample bills ({len(samples) - real_count} synthetic, {real_count} real):")
@@ -301,8 +307,9 @@ def main():
     llm_real_tune = []
 
     if not args.llm_only:
-        print("\nRunning Tesseract + OpenCV + upgraded regex fallback...")
-        for subset, fp, gt in samples:
+        print("\nRunning Tesseract + OpenCV + upgraded regex fallback...", flush=True)
+        for idx, (subset, fp, gt) in enumerate(samples, start=1):
+            print(f"  [fallback {idx}/{len(samples)}] {subset}/{fp.name}", flush=True)
             raw_bytes = fp.read_bytes()
             res_obj = None
             try:
@@ -312,17 +319,19 @@ def main():
                 pred = {"error": f"{type(exc).__name__}: {exc}", "items": [], "latency_ms": 0.0}
             sc = _score_record(pred, gt, result_obj=res_obj, threshold=args.threshold)
             sc["file"] = f"{subset}/{fp.name}"
+            sc["subset"] = subset
             fb_scores.append(sc)
-            fb_rows.append({"file": f"{subset}/{fp.name}", "pred": pred, "score": sc})
+            fb_rows.append({"file": f"{subset}/{fp.name}", "subset": subset, "pred": pred, "score": sc})
             fb_tune.append((res_obj, sc))
 
     if not args.fallback_only and is_vision_llm_configured():
-        print("\nRunning Vision LLM extractor via LiteLLM (with rate-limit pacing)...")
+        print(f"\nRunning Vision LLM extractor via LiteLLM (delay={delay_s:.1f}s)...", flush=True)
         for idx, (subset, fp, gt) in enumerate(samples):
+            print(f"  [llm {idx + 1}/{len(samples)}] {subset}/{fp.name}", flush=True)
             raw_bytes = fp.read_bytes()
             res_obj = None
             pred = None
-            for attempt in range(3):
+            for attempt in range(5):
                 try:
                     pages = load_document_pages(raw_bytes, max_pages=5)
                     res_obj = extract_bill_with_vision_llm(pages, default_tax_rate=18.0)
@@ -331,30 +340,31 @@ def main():
                 except Exception as exc:
                     msg = str(exc)
                     m_wait = re.search(r"try again in ([0-9.]+)s", msg, re.IGNORECASE)
-                    if ("rate_limit" in msg.lower() or "429" in msg) and attempt < 2:
-                        wait_s = min(65.0, float(m_wait.group(1)) + 2.0) if m_wait else 25.0
-                        print(f"  [rate limit] waiting {wait_s:.1f}s before retrying {fp.name}...")
+                    if ("rate_limit" in msg.lower() or "429" in msg) and attempt < 4:
+                        wait_s = min(65.0, float(m_wait.group(1)) + 2.5) if m_wait else 25.0
+                        print(f"    [rate limit] waiting {wait_s:.1f}s before retry {attempt + 1}/4...", flush=True)
                         time.sleep(wait_s)
                         continue
                     pred = {"error": f"{type(exc).__name__}: {exc}", "items": [], "latency_ms": 0.0}
                     break
             sc = _score_record(pred, gt, result_obj=res_obj, threshold=args.threshold)
             sc["file"] = f"{subset}/{fp.name}"
+            sc["subset"] = subset
             llm_scores.append(sc)
-            llm_rows.append({"file": f"{subset}/{fp.name}", "pred": pred, "score": sc})
+            llm_rows.append({"file": f"{subset}/{fp.name}", "subset": subset, "pred": pred, "score": sc})
             llm_tune.append((res_obj, sc))
             if subset == "real":
                 llm_real_tune.append((res_obj, sc))
-            if idx < len(samples) - 1:
-                time.sleep(4.0)
+            if idx < len(samples) - 1 and delay_s > 0:
+                time.sleep(delay_s)
     elif not args.fallback_only:
         print("\nSkipping Vision LLM: no GROQ_API_KEY / VISION_API_KEY configured.")
 
     fb_agg = _aggregate(fb_scores)
     llm_agg = _aggregate(llm_scores)
 
-    print(f"\n## Scan Bill Evaluation Summary (Threshold = {args.threshold:.2f})\n")
-    print("| Metric | Phase 1 Baseline (synthetic 6) | Phase 3 Fallback (Tesseract + OpenCV + Regex) | Phase 3 Vision LLM |")
+    print(f"\n## Scan Bill Evaluation Summary (Threshold = {args.threshold:.2f}, N = {len(samples)})\n")
+    print("| Metric | Phase 1 Baseline (synthetic 6) | Fallback (Tesseract + OpenCV + Regex) | Vision LLM |")
     print("|---|---:|---:|---:|")
     metrics = [
         ("Party Name Accuracy", "party_name"),
@@ -377,7 +387,18 @@ def main():
     l_ms = f"{llm_agg['avg_ms']:.0f} ms" if llm_agg else "Skipped"
     print(f"| Avg Time per Bill | {b_ms} | {f_ms} | {l_ms} |")
 
-    for title, rows in (("Phase 3 Fallback — Per-Bill", fb_rows), ("Phase 3 Vision LLM — Per-Bill", llm_rows)):
+    if real_count > 0:
+        fb_syn_agg = _aggregate([s for s in fb_scores if s.get("subset") == "synthetic"])
+        llm_syn_agg = _aggregate([s for s in llm_scores if s.get("subset") == "synthetic"])
+        print(f"\n### Synthetic Only ({len(samples) - real_count} bills)\n")
+        print("| Metric | Fallback (Tesseract + OpenCV + Regex) | Vision LLM |")
+        print("|---|---:|---:|")
+        for label, key in metrics:
+            f_str = _fmt_ratio(fb_syn_agg.get(key)) if fb_syn_agg else "Skipped"
+            l_str = _fmt_ratio(llm_syn_agg.get(key)) if llm_syn_agg else "Skipped"
+            print(f"| {label} | {f_str} | {l_str} |")
+
+    for title, rows in (("Fallback (Tesseract + OpenCV + Regex) — Per-Bill", fb_rows), ("Vision LLM — Per-Bill", llm_rows)):
         if not rows:
             continue
         print(f"\n### {title}\n")
@@ -407,14 +428,22 @@ def main():
     if llm_real_tune:
         _print_threshold_tuning("Vision LLM (Real Phone Photos Only)", llm_real_tune)
 
+    # Keep tracked last_eval_results.json free of local gitignored real/ bill contents
+    fb_syn_rows = [r for r in fb_rows if r.get("subset") == "synthetic"]
+    llm_syn_rows = [r for r in llm_rows if r.get("subset") == "synthetic"]
     out_json = SAMPLES_ROOT / "last_eval_results.json"
     out_json.write_text(
         json.dumps(
             {
                 "threshold": args.threshold,
+                "total_samples_evaluated": len(samples),
+                "synthetic_count": len(samples) - real_count,
+                "real_count": real_count,
                 "phase1_baseline": base_agg,
-                "phase3_fallback": {"summary": fb_agg, "bills": fb_rows},
-                "phase3_vision_llm": {"summary": llm_agg, "bills": llm_rows},
+                "fallback_all_summary": fb_agg,
+                "vision_llm_all_summary": llm_agg,
+                "fallback_synthetic": {"summary": _aggregate([r["score"] for r in fb_syn_rows]), "bills": fb_syn_rows},
+                "vision_llm_synthetic": {"summary": _aggregate([r["score"] for r in llm_syn_rows]), "bills": llm_syn_rows},
             },
             indent=2,
             default=str,
