@@ -443,6 +443,16 @@ def process_scanned_bill(
         scan_record.invoice_id = inv.id
         scan_record.status = "auto_created"
         scan_record.auto_created_customer_id = auto_cust_id
+        from app.services.activity_service import log_activity
+
+        log_activity(
+            db,
+            user.id,
+            "scan_auto_created",
+            f"Auto-created draft {inv.invoice_number} for {matched_cust.name}",
+            detail=f"From scan {filename}",
+            link_url=f"/invoices/{inv.id}",
+        )
         db.commit()
 
         return {

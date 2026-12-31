@@ -27,8 +27,9 @@ from app.mockpay.provider import MockPayProvider
 from app.mockpay.store import init_mockpay_db
 from app.mockpay.webhook import set_webhook_app
 from app.models import User
-from app.routes import assistant, auth_routes, customers, dashboard, invoices, items, payments, public, scan
+from app.routes import assistant, auth_routes, customers, dashboard, invoices, items, payments, public, recurring, reminders, scan
 from app.services.payment_service import reconcile_stale_orders
+from app.services.scheduler_service import start_scheduler, stop_scheduler
 from app.utils import format_inr
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -56,10 +57,12 @@ async def lifespan(app: FastAPI):
     init_db()
     init_mockpay_db()
     set_webhook_app(app)
+    start_scheduler(app)
     task = asyncio.create_task(_reconcile_loop(app))
     try:
         yield
     finally:
+        stop_scheduler(app)
         task.cancel()
 
 
@@ -119,6 +122,8 @@ def create_app() -> FastAPI:
     app.include_router(payments.router)
     app.include_router(public.router)
     app.include_router(scan.router)
+    app.include_router(recurring.router)
+    app.include_router(reminders.router)
     app.include_router(assistant.router)
 
     # Decoupled MockPay payment gateway module

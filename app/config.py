@@ -29,5 +29,15 @@ class Settings:
     litellm_vision_fallback: str = os.getenv("LITELLM_VISION_FALLBACK", "")
     groq_api_key: str = os.getenv("GROQ_API_KEY", "")
 
+    # Optional SMTP email reminders & public base URL (Phase 4)
+    app_base_url: str = os.getenv("APP_BASE_URL", "http://127.0.0.1:8000")
+    smtp_host: str = os.getenv("SMTP_HOST", "")
+    smtp_port: int = int(os.getenv("SMTP_PORT", "587") or "587")
+    smtp_username: str = os.getenv("SMTP_USERNAME", "")
+    smtp_password: str = os.getenv("SMTP_PASSWORD", "")
+    smtp_from: str = os.getenv("SMTP_FROM", "")
+    smtp_use_tls: bool = os.getenv("SMTP_USE_TLS", "true").lower() in ("1", "true", "yes")
+    reminder_cooldown_days: int = int(os.getenv("REMINDER_COOLDOWN_DAYS", "3") or "3")
+
 
 settings = Settings()

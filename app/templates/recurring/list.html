@@ -1,0 +1,164 @@
+{% extends "base.html" %}
+{% block title %}Recurring Invoices — InvoiceAI{% endblock %}
+
+{% block page_header %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Recurring Invoices</h1>
+    <p class="page-subtitle">Automatically generate weekly, monthly, or quarterly invoices via APScheduler.</p>
+  </div>
+</div>
+{% endblock %}
+
+{% block content %}
+<div class="card" style="margin-bottom: 1.25rem;" x-data="{ items: [{ description: '', quantity: 1, unit_price: '', tax_rate: {{ default_tax_rate }} }] }">
+  <h2 class="card-title">New Recurring Template</h2>
+  {% if not customers %}
+    <p class="form-hint">Add a <a href="/customers/new">customer</a> first before creating a recurring invoice template.</p>
+  {% else %}
+  <form method="post" action="/recurring" class="form-stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+    <div class="grid-2">
+      <div class="form-group">
+        <label for="rec-name" class="form-label">Template Name *</label>
+        <input id="rec-name" name="template_name" type="text" class="form-control" required placeholder="e.g., Monthly Website Retainer">
+      </div>
+      <div class="form-group">
+        <label for="rec-cust" class="form-label">Customer *</label>
+        <select id="rec-cust" name="customer_id" class="form-control" required>
+          <option value="">Select customer...</option>
+          {% for c in customers %}
+          <option value="{{ c.id }}">{{ c.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+    </div>
+
+    <div class="grid-3">
+      <div class="form-group">
+        <label for="rec-freq" class="form-label">Frequency</label>
+        <select id="rec-freq" name="frequency" class="form-control">
+          <option value="weekly">Weekly</option>
+          <option value="monthly" selected>Monthly</option>
+          <option value="quarterly">Quarterly</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="rec-start" class="form-label">Start Date</label>
+        <input id="rec-start" name="start_date" type="date" class="form-control" value="{{ today_iso }}" required>
+      </div>
+      <div class="form-group">
+        <label for="rec-end" class="form-label">End Date (optional)</label>
+        <input id="rec-end" name="end_date" type="date" class="form-control">
+      </div>
+    </div>
+
+    <div class="grid-3">
+      <div class="form-group">
+        <label for="rec-due-days" class="form-label">Payment Terms (days)</label>
+        <input id="rec-due-days" name="due_days" type="number" min="0" max="365" class="form-control" value="15">
+      </div>
+      <div class="form-group">
+        <label for="rec-disc" class="form-label">Discount (₹)</label>
+        <input id="rec-disc" name="discount_rupees" type="number" step="0.01" min="0" class="form-control" value="0.00">
+      </div>
+      <div class="form-group" style="display: flex; align-items: flex-end; padding-bottom: 0.45rem;">
+        <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer; font-size: 0.9rem;">
+          <input type="checkbox" name="auto_finalize" value="1">
+          <span>Auto-finalize (default: Draft)</span>
+        </label>
+      </div>
+    </div>
+
+    <div>
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
+        <label class="form-label" style="margin: 0;">Line Items *</label>
+        <button type="button" class="btn btn-secondary btn-sm" @click="items.push({ description: '', quantity: 1, unit_price: '', tax_rate: {{ default_tax_rate }} })">+ Add Line</button>
+      </div>
+      <template x-for="(it, idx) in items" :key="idx">
+        <div class="line-item-row" style="grid-template-columns: 2fr 0.7fr 1fr 0.8fr auto; margin-bottom: 0.45rem;">
+          <input name="item_description" type="text" class="form-control" placeholder="Description" x-model="it.description" required>
+          <input name="item_quantity" type="number" step="0.01" min="0.01" class="form-control" placeholder="Qty" x-model="it.quantity" required>
+          <input name="item_price" type="number" step="0.01" min="0" class="form-control" placeholder="Rate (₹)" x-model="it.unit_price" required>
+          <input name="item_tax" type="number" step="0.5" min="0" max="100" class="form-control" placeholder="GST %" x-model="it.tax_rate">
+          <button type="button" class="btn btn-secondary btn-sm" x-show="items.length > 1" @click="items.splice(idx, 1)" aria-label="Remove line">&times;</button>
+        </div>
+      </template>
+    </div>
+
+    <div class="form-group">
+      <label for="rec-notes" class="form-label">Notes (optional)</label>
+      <input id="rec-notes" name="notes" type="text" class="form-control" placeholder="Optional invoice note">
+    </div>
+
+    <div>
+      <button type="submit" class="btn">Create Recurring Template</button>
+    </div>
+  </form>
+  {% endif %}
+</div>
+
+<section class="card">
+  <h2 class="card-title">Scheduled Templates ({{ rows | length }})</h2>
+  {% if rows %}
+  <div class="table-wrap" style="border: none; box-shadow: none;">
+    <table class="data-table responsive-table">
+      <thead>
+        <tr>
+          <th>Template</th>
+          <th>Customer</th>
+          <th>Schedule</th>
+          <th>Next Run</th>
+          <th class="text-right">Est. Total</th>
+          <th>Status</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in rows %}
+        {% set rec = row.rec %}
+        <tr>
+          <td data-label="Template">
+            <strong>{{ rec.template_name }}</strong>
+            <div class="form-hint">{{ row.line_items | length }} item(s) &middot; Runs: {{ rec.run_count }}{% if rec.last_invoice %} &middot; Last: <a href="/invoices/{{ rec.last_invoice.id }}">{{ rec.last_invoice.invoice_number }}</a>{% endif %}</div>
+          </td>
+          <td data-label="Customer">{{ rec.customer.name }}</td>
+          <td data-label="Schedule">
+            <span class="badge badge-unpaid">{{ rec.frequency | title }}</span>
+            <div class="form-hint">Start: {{ rec.start_date.strftime('%d %b %Y') }}{% if rec.end_date %} &middot; End: {{ rec.end_date.strftime('%d %b %Y') }}{% endif %}</div>
+          </td>
+          <td data-label="Next Run">{{ rec.next_run_date.strftime('%d %b %Y') }}</td>
+          <td data-label="Est. Total" class="text-right"><strong>{{ row.estimated_total_paise | inr }}</strong></td>
+          <td data-label="Status">
+            <span class="badge badge-{{ 'paid' if rec.is_active else 'draft' }}">{{ 'Active' if rec.is_active else 'Paused' }}</span>
+          </td>
+          <td data-label="Actions">
+            <div class="action-row">
+              <form method="post" action="/recurring/{{ rec.id }}/run-now">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button type="submit" class="btn btn-sm">Run Now</button>
+              </form>
+              <form method="post" action="/recurring/{{ rec.id }}/toggle">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button type="submit" class="btn btn-secondary btn-sm">{{ 'Pause' if rec.is_active else 'Resume' }}</button>
+              </form>
+              <form method="post" action="/recurring/{{ rec.id }}/delete" @submit.prevent="askConfirm('Delete template?', 'Delete recurring template {{ rec.template_name }}?', $el)">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button type="submit" class="btn btn-danger btn-sm">Delete</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty-state" style="padding: 1.5rem 1rem;">
+    <h2 style="font-size: 1.05rem;">No recurring templates yet</h2>
+    <p>Create a template above for retainers, rent, or monthly subscriptions.</p>
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

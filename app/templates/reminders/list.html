@@ -1,0 +1,128 @@
+{% extends "base.html" %}
+{% block title %}Overdue Reminders — InvoiceAI{% endblock %}
+
+{% block page_header %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Overdue Reminders</h1>
+    <p class="page-subtitle">Send automated email reminders (SMTP) and WhatsApp links for overdue invoices.</p>
+  </div>
+  <form method="post" action="/reminders/run-now">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit" class="btn">Run Auto-Reminders Now</button>
+  </form>
+</div>
+{% endblock %}
+
+{% block content %}
+<div class="alert {% if smtp_configured %}alert-success{% else %}alert-warning{% endif %}" role="status" style="margin-bottom: 1rem;">
+  {% if smtp_configured %}
+    <strong>SMTP Email Configured:</strong> Auto-reminders will email customers with an email address and also generate a WhatsApp share link.
+  {% else %}
+    <strong>SMTP Not Configured:</strong> Reminders will still be logged with one-click WhatsApp share links. Add <code>SMTP_HOST</code>, <code>SMTP_USERNAME</code>, and <code>SMTP_PASSWORD</code> in <code>.env</code> to enable email delivery.
+  {% endif %}
+</div>
+
+<section class="card" style="margin-bottom: 1.25rem;">
+  <h2 class="card-title">Overdue Invoices ({{ overdue_rows | length }})</h2>
+  {% if overdue_rows %}
+  <div class="table-wrap" style="border: none; box-shadow: none;">
+    <table class="data-table responsive-table">
+      <thead>
+        <tr>
+          <th>Invoice #</th>
+          <th>Customer</th>
+          <th>Due Date</th>
+          <th class="text-right">Balance Due</th>
+          <th>Auto-Reminders</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in overdue_rows %}
+        {% set inv = row.invoice %}
+        <tr>
+          <td data-label="Invoice #"><a href="/invoices/{{ inv.id }}"><strong>{{ inv.invoice_number }}</strong></a></td>
+          <td data-label="Customer">
+            <a href="/customers/{{ inv.customer.id }}">{{ inv.customer.name }}</a>
+            {% if inv.customer.email %}<div class="form-hint">{{ inv.customer.email }}</div>{% endif %}
+          </td>
+          <td data-label="Due Date">{{ inv.due_date.strftime('%d %b %Y') }}</td>
+          <td data-label="Balance Due" class="text-right"><strong style="color: var(--danger);">{{ inv.balance_due_paise | inr }}</strong></td>
+          <td data-label="Auto-Reminders">
+            <form method="post" action="/customers/{{ inv.customer.id }}/toggle-reminders">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <input type="hidden" name="next" value="/reminders">
+              <button type="submit" class="btn btn-secondary btn-sm">
+                {{ 'On' if inv.customer.auto_reminders_enabled else 'Off' }}
+              </button>
+            </form>
+          </td>
+          <td data-label="Actions">
+            <div class="action-row">
+              <form method="post" action="/reminders/send/{{ inv.id }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button type="submit" class="btn btn-sm">Send Now</button>
+              </form>
+              <a href="{{ row.wa_url }}" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">WhatsApp</a>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty-state" style="padding: 1.5rem 1rem;">
+    <h2 style="font-size: 1.05rem;">No overdue invoices right now</h2>
+    <p>Everything is paid or within its due date.</p>
+  </div>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2 class="card-title">Sent Reminder Log ({{ logs | length }})</h2>
+  {% if logs %}
+  <div class="table-wrap" style="border: none; box-shadow: none;">
+    <table class="data-table responsive-table">
+      <thead>
+        <tr>
+          <th>When</th>
+          <th>Customer</th>
+          <th>Invoice</th>
+          <th>Channel</th>
+          <th>Status</th>
+          <th>Trigger</th>
+          <th>Link</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for log in logs %}
+        <tr>
+          <td data-label="When">{{ log.created_at.strftime('%d %b %Y, %H:%M') }}</td>
+          <td data-label="Customer">{{ log.customer.name if log.customer else '—' }}</td>
+          <td data-label="Invoice">
+            {% if log.invoice %}<a href="/invoices/{{ log.invoice.id }}">{{ log.invoice.invoice_number }}</a>{% else %}—{% endif %}
+          </td>
+          <td data-label="Channel">{{ log.channel }}</td>
+          <td data-label="Status">
+            <span class="badge badge-{{ 'paid' if log.status == 'sent' else ('overdue' if log.status == 'failed' else 'unpaid') }}">
+              {{ log.status | replace('_', ' ') }}
+            </span>
+          </td>
+          <td data-label="Trigger">{{ log.sent_by }}</td>
+          <td data-label="Link">
+            {% if log.whatsapp_url %}
+              <a href="{{ log.whatsapp_url }}" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">WhatsApp</a>
+            {% else %}—{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="form-hint">No reminders have been logged yet.</p>
+  {% endif %}
+</section>
+{% endblock %}

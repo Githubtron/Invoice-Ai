@@ -47,6 +47,13 @@
       <textarea id="address" name="address" class="form-control" placeholder="Street, City, State, PIN">{{ customer.address or '' if customer else '' }}</textarea>
     </div>
 
+    <div class="form-group">
+      <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer;">
+        <input type="checkbox" name="auto_reminders_enabled" value="1" {% if not customer or customer.auto_reminders_enabled %}checked{% endif %}>
+        <span>Send automatic overdue payment reminders to this customer</span>
+      </label>
+    </div>
+
     <div class="action-row">
       <button type="submit" class="btn">{% if customer %}Save Changes{% else %}Create Customer{% endif %}</button>
       <a href="{% if customer %}/customers/{{ customer.id }}{% else %}/customers{% endif %}" class="btn btn-secondary">Cancel</a>

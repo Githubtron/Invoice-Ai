@@ -13,6 +13,12 @@
   </div>
   <div class="action-row">
     <a href="/invoices/new?customer_id={{ customer.id }}" class="btn">+ New Invoice</a>
+    <form method="post" action="/customers/{{ customer.id }}/toggle-reminders">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="btn btn-secondary">
+        Reminders: {{ 'On' if customer.auto_reminders_enabled else 'Off' }}
+      </button>
+    </form>
     <a href="/customers/{{ customer.id }}/edit" class="btn btn-secondary">Edit</a>
     <form method="post" action="/customers/{{ customer.id }}/delete" @submit.prevent="askConfirm('Delete customer?', 'Delete {{ customer.name }}? This only works if they have no invoices.', $el)">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

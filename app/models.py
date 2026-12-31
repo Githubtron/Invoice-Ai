@@ -92,6 +92,7 @@ class Customer(Base):
     phone: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     address: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     gst_number: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    auto_reminders_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
 
     user: Mapped["User"] = relationship(back_populates="customers")
@@ -413,3 +414,85 @@ class ScanExtractionCache(Base):
     model_used: Mapped[str] = mapped_column(String(120), nullable=False, default="")
     result_json: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+
+
+class RecurringInvoice(Base):
+    """Template for scheduled recurring invoices managed by APScheduler."""
+
+    __tablename__ = "recurring_invoices"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    customer_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("customers.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    template_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    frequency: Mapped[str] = mapped_column(String(24), nullable=False, default="monthly")  # weekly | monthly | quarterly
+    start_date: Mapped[date] = mapped_column(Date, nullable=False, default=date.today)
+    end_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    next_run_date: Mapped[date] = mapped_column(Date, nullable=False, default=date.today, index=True)
+    due_days: Mapped[int] = mapped_column(Integer, nullable=False, default=15)
+    items_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    discount_paise: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    auto_finalize: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    last_run_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    last_invoice_id: Mapped[Optional[int]] = mapped_column(
+        Integer, ForeignKey("invoices.id", ondelete="SET NULL"), nullable=True
+    )
+    run_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=utcnow, onupdate=utcnow, nullable=False
+    )
+
+    user: Mapped["User"] = relationship()
+    customer: Mapped["Customer"] = relationship()
+    last_invoice: Mapped[Optional["Invoice"]] = relationship(foreign_keys=[last_invoice_id])
+
+
+class ReminderLog(Base):
+    """Sent log for overdue invoice reminders (email via SMTP + WhatsApp share link)."""
+
+    __tablename__ = "reminder_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    invoice_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("invoices.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    customer_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("customers.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    channel: Mapped[str] = mapped_column(String(32), nullable=False, default="whatsapp")  # email | email+whatsapp | whatsapp
+    recipient: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="whatsapp_only")  # sent | whatsapp_only | failed
+    message: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    whatsapp_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    error_detail: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    sent_by: Mapped[str] = mapped_column(String(24), nullable=False, default="auto")  # auto | manual
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False, index=True)
+
+    invoice: Mapped["Invoice"] = relationship()
+    customer: Mapped["Customer"] = relationship()
+
+
+class ActivityLog(Base):
+    """Chronological automation & workspace activity feed shown on the dashboard."""
+
+    __tablename__ = "activity_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    event_type: Mapped[str] = mapped_column(String(48), nullable=False, index=True)
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    detail: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    link_url: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False, index=True)

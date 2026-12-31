@@ -12,6 +12,24 @@
 {% endblock %}
 
 {% block content %}
+<!-- Quick-Add Draft Invoice from Text -->
+<section class="card" style="margin-bottom: 1rem;">
+  <form method="post" action="/invoices/quick-add" style="display: flex; gap: 0.6rem; flex-wrap: wrap; align-items: center;">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="quick-add-prompt" class="form-hint" style="margin: 0; font-weight: 600; color: var(--text);">Quick-Add:</label>
+    <input
+      id="quick-add-prompt"
+      name="prompt_text"
+      type="text"
+      class="form-control"
+      style="flex: 1; min-width: 240px;"
+      placeholder='e.g. "Bill Mehta Tech 15000 for website maintenance with 18% GST"'
+      required
+    >
+    <button type="submit" class="btn btn-sm">Create Draft</button>
+  </form>
+</section>
+
 <!-- KPI Cards (every card is clickable) -->
 <div class="kpi-grid">
   <a href="/invoices?status=unpaid_all" class="kpi-card">
@@ -102,6 +120,35 @@
     </div>
   </section>
 </div>
+
+<!-- Automation & Activity Feed -->
+<section class="card" style="margin-bottom: 1rem;">
+  <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 0.65rem;">
+    <h2 class="card-title" style="margin: 0;">Activity Feed</h2>
+    <div style="display: flex; gap: 0.4rem; flex-wrap: wrap;">
+      {% for b in activity_feed.summary_badges %}
+        <span class="badge badge-{{ b.tone }}">{{ b.label }}</span>
+      {% endfor %}
+    </div>
+  </div>
+  {% if activity_feed.events %}
+    {% for ev in activity_feed.events %}
+      <div class="owes-row" style="padding: 0.5rem 0;">
+        <div>
+          {% if ev.link_url %}
+            <a href="{{ ev.link_url }}"><strong>{{ ev.title }}</strong></a>
+          {% else %}
+            <strong>{{ ev.title }}</strong>
+          {% endif %}
+          {% if ev.detail %}<div class="form-hint">{{ ev.detail }}</div>{% endif %}
+        </div>
+        <span class="form-hint" style="white-space: nowrap;">{{ ev.created_at.strftime('%d %b, %H:%M') }}</span>
+      </div>
+    {% endfor %}
+  {% else %}
+    <p class="form-hint" style="margin: 0;">No automation activity yet. Scan a bill, use Quick-Add, schedule a recurring invoice, or send a reminder.</p>
+  {% endif %}
+</section>
 
 <!-- Onboarding Checklist (always shown until all 4 done, or if no invoices yet) -->
 {% if completed_steps < total_steps or metrics.invoice_count == 0 %}

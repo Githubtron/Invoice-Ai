@@ -305,6 +305,32 @@ async def bulk_action(
     return resp
 
 
+@router.post("/quick-add", dependencies=[Depends(require_csrf)])
+def quick_add_invoice_from_text(
+    prompt_text: str = Form(""),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    from app.services.quick_add_service import create_draft_from_text
+
+    try:
+        inv, spec, created_cust = create_draft_from_text(db, user, prompt_text)
+    except ValueError as exc:
+        resp = RedirectResponse(url="/dashboard", status_code=303)
+        add_flash(resp, str(exc), "error")
+        return resp
+
+    cust_note = " (new customer added)" if created_cust else ""
+    via_note = "AI" if spec.extractor_used == "llm" else "offline parser"
+    resp = RedirectResponse(url=f"/invoices/{inv.id}", status_code=303)
+    add_flash(
+        resp,
+        f"Created draft {inv.invoice_number} via {via_note}{cust_note}. Review and finalize when ready.",
+        "success",
+    )
+    return resp
+
+
 @router.get("/new", response_class=HTMLResponse)
 def new_invoice_page(
     request: Request,

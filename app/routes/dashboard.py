@@ -14,6 +14,7 @@ from app.auth import (
 )
 from app.database import get_db
 from app.models import Customer, Invoice, Item, User
+from app.services.activity_service import get_dashboard_activity_feed
 from app.services.invoice_service import get_dashboard_metrics
 from seed import seed_for_user
 
@@ -50,6 +51,7 @@ def dashboard_page(
     customer_count = db.scalar(select(func.count(Customer.id)).where(Customer.user_id == user.id)) or 0
     item_count = db.scalar(select(func.count(Item.id)).where(Item.user_id == user.id)) or 0
     metrics = get_dashboard_metrics(db, user)
+    activity_feed = get_dashboard_activity_feed(db, user.id, limit=10)
 
     has_business = bool(user.business_name and user.business_name.strip())
     has_customer = customer_count > 0
@@ -115,6 +117,7 @@ def dashboard_page(
             "item_count": item_count,
             "metrics": metrics,
             "who_owes_rows": who_owes_rows,
+            "activity_feed": activity_feed,
         },
     )
 

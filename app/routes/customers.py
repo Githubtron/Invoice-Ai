@@ -94,6 +94,7 @@ def create_customer(
     phone: str = Form(""),
     gst_number: str = Form(""),
     address: str = Form(""),
+    auto_reminders_enabled: str = Form(""),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -123,6 +124,7 @@ def create_customer(
         phone=phone.strip() or None,
         gst_number=gst_number.strip().upper() or None,
         address=address.strip() or None,
+        auto_reminders_enabled=(auto_reminders_enabled.lower() in ("1", "true", "on", "yes")) if auto_reminders_enabled else True,
     )
     db.add(cust)
     db.commit()
@@ -245,6 +247,7 @@ def update_customer(
     phone: str = Form(""),
     gst_number: str = Form(""),
     address: str = Form(""),
+    auto_reminders_enabled: str = Form(""),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -277,10 +280,32 @@ def update_customer(
     cust.phone = phone.strip() or None
     cust.gst_number = gst_number.strip().upper() or None
     cust.address = address.strip() or None
+    cust.auto_reminders_enabled = auto_reminders_enabled.lower() in ("1", "true", "on", "yes")
     db.commit()
 
     resp = RedirectResponse(url=f"/customers/{cust.id}", status_code=303)
     add_flash(resp, "Customer updated.", "success")
+    return resp
+
+
+@router.post("/{customer_id}/toggle-reminders", dependencies=[Depends(require_csrf)])
+def toggle_customer_reminders(
+    customer_id: int,
+    next: str = Form(""),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    cust = db.scalar(select(Customer).where(Customer.id == customer_id, Customer.user_id == user.id))
+    target = next if next.startswith("/") and not next.startswith("//") else f"/customers/{customer_id}"
+    if not cust:
+        resp = RedirectResponse(url="/customers", status_code=303)
+        add_flash(resp, "Customer not found.", "error")
+        return resp
+    cust.auto_reminders_enabled = not bool(cust.auto_reminders_enabled)
+    db.commit()
+    state = "enabled" if cust.auto_reminders_enabled else "disabled"
+    resp = RedirectResponse(url=target, status_code=303)
+    add_flash(resp, f"Auto-reminders {state} for {cust.name}.", "info")
     return resp
 
 
