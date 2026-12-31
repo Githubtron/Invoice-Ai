@@ -56,11 +56,12 @@ def set_session_cookie(response: Response, user_id: int) -> None:
         max_age=SESSION_MAX_AGE,
         httponly=True,
         samesite="lax",
+        secure=settings.cookie_secure,
     )
 
 
 def clear_session_cookie(response: Response) -> None:
-    response.delete_cookie(key=SESSION_COOKIE)
+    response.delete_cookie(key=SESSION_COOKIE, httponly=True, samesite="lax", secure=settings.cookie_secure)
 
 
 def read_session_user_id(request: Request, max_age: int = SESSION_MAX_AGE) -> tuple[Optional[int], bool]:
@@ -170,6 +171,7 @@ def add_flash(response: Response, message: str, category: str = "info") -> None:
         max_age=120,
         httponly=True,
         samesite="lax",
+        secure=settings.cookie_secure,
     )
 
 

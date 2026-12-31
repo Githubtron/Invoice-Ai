@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import quote
@@ -54,6 +55,11 @@ async def _reconcile_loop(app: FastAPI):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    if not settings.debug and settings.secret_key == "dev-insecure-secret-key-change-me":
+        logging.warning(
+            "SECRET_KEY is set to the insecure default value while DEBUG is false. "
+            "Set a strong random SECRET_KEY in your environment before exposing this app."
+        )
     init_db()
     init_mockpay_db()
     set_webhook_app(app)
@@ -83,9 +89,10 @@ def create_app() -> FastAPI:
                 max_age=SESSION_MAX_AGE * 7,
                 httponly=True,
                 samesite="lax",
+                secure=settings.cookie_secure,
             )
         if getattr(request.state, "clear_flash_cookie", False):
-            response.delete_cookie(key=FLASH_COOKIE)
+            response.delete_cookie(key=FLASH_COOKIE, httponly=True, samesite="lax", secure=settings.cookie_secure)
         return response
 
     @app.exception_handler(AuthRedirectException)

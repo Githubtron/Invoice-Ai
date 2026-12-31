@@ -17,6 +17,7 @@ def utcnow_iso() -> str:
 
 
 def init_mockpay_db() -> None:
+    Path(_db_path()).parent.mkdir(parents=True, exist_ok=True)
     with get_mpay_conn() as conn:
         conn.executescript(
             """

@@ -6,17 +6,44 @@ __pycache__/
 venv/
 .pytest_cache/
 
-# Environment & Database
+# Secrets & Environment
 .env
+.env.*
+!.env.example
+*.pem
+*.key
+*.secret
+
+# Databases & Logs
 *.db
+*.db-journal
+*.db-wal
+*.db-shm
 *.sqlite
 *.sqlite3
+*.log
+debug.log
 
-# Uploads & ML artifacts
+# OS & Editor Junk
+desktop.ini
+Thumbs.db
+.DS_Store
+.vscode/
+.idea/
+
+# Uploads, ML & Test Artifacts
 uploads/
 ml/model.pkl
 playwright-report/
 test-results/
 
-# Real bill photos (local only)
+# Real bill photos (local only, contains PII)
 tests/scan_samples/real/
+
+# Local reports & unrelated workspace folders
+1NH25CS440_AZ900_CaseStudy/
+ISL_Translator/
+InvoiceAI_Mini_Project_Report.*
+MINI_PROJECT_REPORT.md
+PHASE1_DIAGNOSIS.md
+*.docx

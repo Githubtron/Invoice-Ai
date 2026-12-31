@@ -11,6 +11,9 @@ class Settings:
     secret_key: str = os.getenv("SECRET_KEY", "dev-insecure-secret-key-change-me")
     database_url: str = os.getenv("DATABASE_URL", "sqlite:///./invoiceai.db")
     debug: bool = os.getenv("DEBUG", "true").lower() in ("1", "true", "yes")
+    cookie_secure: bool = os.getenv("COOKIE_SECURE", "false").lower() in ("1", "true", "yes")
+    host: str = os.getenv("HOST", "")
+    port: int = int(os.getenv("PORT", "8000") or "8000")
 
     # MockPay configuration
     mockpay_key_id: str = os.getenv("MOCKPAY_KEY_ID", "mpay_key_test")
