@@ -9,6 +9,7 @@ from sqlalchemy import (
     Float,
     ForeignKey,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -379,7 +380,9 @@ class ScanRecord(Base):
     )
     image_hash: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     original_filename: Mapped[str] = mapped_column(String(255), nullable=False)
-    stored_path: Mapped[str] = mapped_column(String(500), nullable=False)
+    stored_path: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    image_data: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)
+    image_size_bytes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     content_type: Mapped[str] = mapped_column(String(64), nullable=False, default="image/jpeg")
     direction: Mapped[str] = mapped_column(String(16), nullable=False, default="purchase")
     extractor_used: Mapped[str] = mapped_column(String(32), nullable=False, default="tesseract_fallback")
@@ -517,4 +520,21 @@ class ActivityLog(Base):
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     detail: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     link_url: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False, index=True)
+
+
+class CronRunLog(Base):
+    """Audit log of external cron invocations (POST /internal/cron)."""
+
+    __tablename__ = "cron_run_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    trigger: Mapped[str] = mapped_column(String(32), nullable=False, default="external_cron")
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="ok")
+    recurring_created: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    reminders_sent: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    webhooks_retried: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    orders_reconciled: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    duration_ms: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    detail: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False, index=True)

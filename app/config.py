@@ -32,8 +32,17 @@ class Settings:
     litellm_vision_fallback: str = os.getenv("LITELLM_VISION_FALLBACK", "")
     groq_api_key: str = os.getenv("GROQ_API_KEY", "")
 
-    # Optional SMTP email reminders & public base URL (Phase 4)
-    app_base_url: str = os.getenv("APP_BASE_URL", "http://127.0.0.1:8000")
+    # Public URL (BASE_URL preferred; APP_BASE_URL kept for backward compatibility)
+    base_url: str = (os.getenv("BASE_URL") or os.getenv("APP_BASE_URL") or "").strip().rstrip("/")
+    app_base_url: str = (
+        os.getenv("BASE_URL") or os.getenv("APP_BASE_URL") or "http://127.0.0.1:8000"
+    ).strip().rstrip("/")
+
+    # Scheduler: 'internal' (APScheduler, local dev) | 'external' (POST /internal/cron, free hosting)
+    scheduler_mode: str = os.getenv("SCHEDULER_MODE", "internal").strip().lower()
+    cron_secret: str = os.getenv("CRON_SECRET", "").strip()
+
+    # Optional SMTP email reminders
     smtp_host: str = os.getenv("SMTP_HOST", "")
     smtp_port: int = int(os.getenv("SMTP_PORT", "587") or "587")
     smtp_username: str = os.getenv("SMTP_USERNAME", "")
@@ -45,3 +54,35 @@ class Settings:
 
 
 settings = Settings()
+
+
+def get_configured_base_url() -> str:
+    """Return BASE_URL (or APP_BASE_URL) from env/settings, or empty string if unset."""
+    env_val = (os.getenv("BASE_URL") or os.getenv("APP_BASE_URL") or "").strip().rstrip("/")
+    if env_val:
+        return env_val
+    return settings.base_url
+
+
+def get_base_url(request=None) -> str:
+    """Return public base URL for payment, webhook, share, and reminder links."""
+    configured = get_configured_base_url()
+    if configured:
+        return configured
+    if request is not None:
+        return str(request.base_url).rstrip("/")
+    return settings.app_base_url
+
+
+def get_scheduler_mode() -> str:
+    """Return 'internal' or 'external' (dynamic so env changes take effect immediately)."""
+    raw = os.getenv("SCHEDULER_MODE")
+    val = (raw if raw is not None else settings.scheduler_mode).strip().lower()
+    return val if val in ("internal", "external") else "internal"
+
+
+def get_cron_secret() -> str:
+    """Return CRON_SECRET dynamically from env/settings."""
+    if "CRON_SECRET" in os.environ:
+        return os.environ["CRON_SECRET"].strip()
+    return settings.cron_secret.strip()

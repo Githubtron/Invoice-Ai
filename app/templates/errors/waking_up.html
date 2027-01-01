@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="refresh" content="3">
+  <title>Waking Up Database — InvoiceAI</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <style>
+    .wake-spinner {
+      width: 40px;
+      height: 40px;
+      margin: 0 auto 1rem;
+      border: 4px solid var(--border, #e2e8f0);
+      border-top-color: var(--primary, #2563eb);
+      border-radius: 50%;
+      animation: wake-spin 0.9s linear infinite;
+    }
+    @keyframes wake-spin {
+      to { transform: rotate(360deg); }
+    }
+  </style>
+</head>
+<body class="error-page">
+  <main class="error-card">
+    <div class="wake-spinner" aria-hidden="true"></div>
+    <p class="error-code">503</p>
+    <h1>Waking up the database…</h1>
+    <p>Our free-tier database was resting to save resources and is resuming right now. This usually takes a few seconds — this page will retry automatically.</p>
+    <a class="btn" href="javascript:window.location.reload()">Try Again Now</a>
+  </main>
+  <script>
+    setTimeout(function () { window.location.reload(); }, 3000);
+  </script>
+</body>
+</html>

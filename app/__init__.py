@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError, InterfaceError, OperationalError
 
 from app.auth import (
     CSRF_COOKIE,
@@ -20,7 +21,7 @@ from app.auth import (
     safe_next_url,
 )
 from app.config import settings
-from app.database import SessionLocal, init_db
+from app.database import SessionLocal, init_db, is_transient_db_error
 from app.mockpay import api as mockpay_api
 from app.mockpay import checkout as mockpay_checkout
 from app.mockpay import control as mockpay_control
@@ -102,18 +103,70 @@ def create_app() -> FastAPI:
             return Response(status_code=200, headers={"HX-Redirect": f"/login?next={encoded}"})
         return build_login_redirect(exc.next_url, expired=exc.expired)
 
-    @app.get("/health", tags=["system"])
-    def health_check():
+    def _wants_json(request: Request) -> bool:
+        path = request.url.path or ""
+        if path.startswith(("/internal/", "/health", "/mockpay/api/", "/webhooks/")):
+            return True
+        accept = (request.headers.get("accept") or "").lower()
+        return "application/json" in accept and "text/html" not in accept
+
+    def _waking_up_response(request: Request, exc: Exception):
+        if _wants_json(request):
+            return JSONResponse(
+                status_code=503,
+                headers={"Retry-After": "3"},
+                content={
+                    "status": "waking_up",
+                    "detail": "Database is waking up. Please retry in a few seconds.",
+                    "error": str(exc),
+                },
+            )
+        return templates.TemplateResponse(
+            request=request,
+            name="errors/waking_up.html",
+            status_code=503,
+            headers={"Retry-After": "3"},
+        )
+
+    @app.exception_handler(OperationalError)
+    @app.exception_handler(InterfaceError)
+    async def transient_db_error_handler(request: Request, exc: Exception):
+        logging.warning("Transient database error on %s: %s", request.url.path, exc)
+        return _waking_up_response(request, exc)
+
+    @app.exception_handler(DBAPIError)
+    async def dbapi_error_handler(request: Request, exc: DBAPIError):
+        if is_transient_db_error(exc):
+            logging.warning("Transient DBAPI error on %s: %s", request.url.path, exc)
+            return _waking_up_response(request, exc)
+        logging.exception("Database error on %s", request.url.path)
+        return templates.TemplateResponse(
+            request=request,
+            name="errors/500.html",
+            status_code=500,
+        )
+
+    def _health_response():
         """Verify application and database connectivity."""
         try:
             with SessionLocal() as db:
                 db.execute(text("SELECT 1"))
             return {"status": "ok", "app": settings.app_name}
         except Exception as exc:
+            status = "waking_up" if is_transient_db_error(exc) else "error"
             return JSONResponse(
                 status_code=503,
-                content={"status": "error", "detail": str(exc)},
+                headers={"Retry-After": "3"} if status == "waking_up" else None,
+                content={"status": status, "detail": str(exc)},
             )
+
+    @app.get("/health", tags=["system"])
+    def health_check():
+        return _health_response()
+
+    @app.get("/healthz", tags=["system"])
+    def healthz_check():
+        return _health_response()
 
     @app.get("/", tags=["system"])
     def root_index(user: User | None = Depends(get_current_user_optional)):
