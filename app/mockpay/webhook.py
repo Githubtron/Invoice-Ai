@@ -9,8 +9,8 @@ from typing import Any
 
 import httpx
 
-from app.config import settings
-from app.mockpay.store import get_mpay_conn, utcnow_iso
+from app.config import get_configured_base_url, settings
+from app.mockpay.store import get_mpay_conn, init_mockpay_db, utcnow_iso
 
 # FastAPI app reference set at startup so webhooks deliver cleanly in-process via ASGI
 _asgi_app: Any = None
@@ -37,16 +37,24 @@ async def _post_with_retries(
     signature: str,
     log_id: int,
     max_attempts: int = 3,
-) -> None:
+    attempt_offset: int = 0,
+) -> bool:
     delay = 0.25
+    configured_base = get_configured_base_url()
+    relative_target: str | None = None
+    if target_url.startswith("/"):
+        relative_target = target_url
+    elif configured_base and target_url.startswith(configured_base + "/"):
+        relative_target = target_url[len(configured_base) :]
+
     for attempt in range(1, max_attempts + 1):
         status_code = 0
         try:
-            if target_url.startswith("/") and _asgi_app is not None:
+            if relative_target is not None and _asgi_app is not None:
                 transport = httpx.ASGITransport(app=_asgi_app)
                 async with httpx.AsyncClient(transport=transport, base_url="http://invoiceai.local") as client:
                     resp = await client.post(
-                        target_url,
+                        relative_target,
                         content=raw_body,
                         headers={
                             "Content-Type": "application/json",
@@ -74,13 +82,40 @@ async def _post_with_retries(
         with get_mpay_conn() as conn:
             conn.execute(
                 "UPDATE mpay_webhook_logs SET attempt_count = ?, delivered = ?, last_status = ? WHERE id = ?",
-                (attempt, delivered, status_code, log_id),
+                (attempt_offset + attempt, delivered, status_code, log_id),
             )
         if delivered:
-            return
+            return True
         if attempt < max_attempts:
             await asyncio.sleep(delay)
             delay *= 2
+    return False
+
+
+async def retry_pending_webhooks(max_attempts: int = 1) -> int:
+    """Retry all undelivered MockPay webhooks idempotently; returns count newly delivered."""
+    init_mockpay_db()
+    with get_mpay_conn() as conn:
+        rows = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT id, target_url, payload, signature, attempt_count "
+                "FROM mpay_webhook_logs WHERE delivered = 0 ORDER BY id ASC"
+            ).fetchall()
+        ]
+    delivered_count = 0
+    for row in rows:
+        ok = await _post_with_retries(
+            row["target_url"],
+            row["payload"].encode("utf-8"),
+            row["signature"],
+            row["id"],
+            max_attempts=max_attempts,
+            attempt_offset=int(row["attempt_count"] or 0),
+        )
+        if ok:
+            delivered_count += 1
+    return delivered_count
 
 
 def _build_event(event_type: str, order: dict, payment: dict | None = None, refund: dict | None = None) -> tuple[str, bytes, str]:

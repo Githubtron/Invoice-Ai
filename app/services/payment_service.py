@@ -37,13 +37,14 @@ def start_online_payment(
     invoice: Invoice,
     amount_paise: int,
     callback_url: str,
+    webhook_url: str = "/webhooks/mockpay",
 ) -> PaymentOrder:
     gateway_order = provider.create_order(
         amount_paise=amount_paise,
         currency="INR",
         receipt=invoice.invoice_number,
         callback_url=callback_url,
-        webhook_url="/webhooks/mockpay",
+        webhook_url=webhook_url,
     )
 
     expires_at = None

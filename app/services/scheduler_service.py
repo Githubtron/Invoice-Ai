@@ -3,6 +3,7 @@
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from fastapi import FastAPI
 
+from app.config import get_scheduler_mode
 from app.database import SessionLocal
 from app.services.recurring_service import process_due_recurring_invoices
 from app.services.reminder_service import process_overdue_reminders
@@ -47,7 +48,10 @@ def create_scheduler(db_factory=SessionLocal) -> AsyncIOScheduler:
     return scheduler
 
 
-def start_scheduler(app: FastAPI) -> AsyncIOScheduler:
+def start_scheduler(app: FastAPI) -> AsyncIOScheduler | None:
+    if get_scheduler_mode() == "external":
+        app.state.scheduler = None
+        return None
     scheduler = create_scheduler(SessionLocal)
     scheduler.start()
     app.state.scheduler = scheduler

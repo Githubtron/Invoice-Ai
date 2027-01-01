@@ -5,6 +5,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
+from app.config import get_base_url, get_configured_base_url
 from app.database import get_db
 from app.mockpay.provider import MockPayProvider
 from app.models import Invoice, PaymentAttempt, PaymentOrder
@@ -84,13 +85,18 @@ def start_public_checkout(
         return RedirectResponse(url=f"/pay/{token}?error=Minimum+online+payment+is+₹1.00", status_code=303)
     amount_to_pay = min(req_paise, inv.balance_due_paise)
 
+    configured_base = get_configured_base_url()
+    callback_url = f"{configured_base}/pay/{token}/result" if configured_base else f"/pay/{token}/result"
+    webhook_url = f"{configured_base}/webhooks/mockpay" if configured_base else "/webhooks/mockpay"
+
     provider = MockPayProvider(request.app)
     order = start_online_payment(
         db=db,
         provider=provider,
         invoice=inv,
         amount_paise=amount_to_pay,
-        callback_url=f"/pay/{token}/result",
+        callback_url=callback_url,
+        webhook_url=webhook_url,
     )
     return RedirectResponse(url=f"/mockpay/checkout/{order.mockpay_order_id}", status_code=303)
 
@@ -202,7 +208,7 @@ def public_invoice_pdf(
     if inv.share_token_expires_at and inv.share_token_expires_at < _utcnow_naive():
         return Response(content="This invoice link has expired.", status_code=410)
 
-    pay_url = f"{str(request.base_url).rstrip('/')}/pay/{token}"
+    pay_url = f"{get_base_url(request)}/pay/{token}"
     pdf_bytes = generate_invoice_pdf(inv, inv.user, pay_url)
     return Response(
         content=pdf_bytes,

@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app.auth import add_flash, get_current_user, require_csrf
+from app.config import get_base_url
 from app.database import get_db
 from app.models import Invoice, PaymentAttempt, PaymentOrder, ReminderLog, User
 from app.routes.dashboard import render_app_page
@@ -40,7 +41,7 @@ def reminders_page(
         .order_by(Invoice.due_date.asc(), Invoice.id.asc())
     ).all()
 
-    base_url = str(request.base_url).rstrip("/")
+    base_url = get_base_url(request)
     overdue_rows = []
     for inv in invoices:
         if inv.status == "overdue" and inv.balance_due_paise > 0:
@@ -99,7 +100,7 @@ def send_single_reminder(
         add_flash(resp, "Invoice not found.", "error")
         return resp
 
-    base_url = str(request.base_url).rstrip("/")
+    base_url = get_base_url(request)
     log = send_invoice_reminder(db, user, inv, base_url=base_url, sent_by="manual")
     resp = RedirectResponse(url="/reminders", status_code=303)
     if log is None:
@@ -123,7 +124,7 @@ def run_overdue_reminders_now(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    base_url = str(request.base_url).rstrip("/")
+    base_url = get_base_url(request)
     sent = process_overdue_reminders(db, user_id=user.id, base_url=base_url)
     resp = RedirectResponse(url="/reminders", status_code=303)
     if sent:

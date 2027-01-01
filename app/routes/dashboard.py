@@ -12,6 +12,7 @@ from app.auth import (
     pop_flashes,
     require_csrf,
 )
+from app.config import get_base_url
 from app.database import get_db
 from app.models import Customer, Invoice, Item, User
 from app.services.activity_service import get_dashboard_activity_feed
@@ -86,7 +87,7 @@ def dashboard_page(
     ]
 
     completed_steps = sum(1 for step in checklist if step["done"])
-    base_url = str(request.base_url).rstrip("/")
+    base_url = get_base_url(request)
 
     who_owes_rows = []
     for inv in metrics["who_owes_me"]:

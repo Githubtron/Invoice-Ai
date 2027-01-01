@@ -162,8 +162,13 @@ def run_recurring_invoice(
     return inv
 
 
-def process_due_recurring_invoices(db: Session, *, today: date | None = None) -> list[Invoice]:
-    """Run all active recurring templates whose next_run_date <= today."""
+def process_due_recurring_invoices(
+    db: Session,
+    *,
+    today: date | None = None,
+    max_periods_per_template: int = 52,
+) -> list[Invoice]:
+    """Run all active recurring templates whose next_run_date <= today, catching up missed periods."""
     ref_day = today or date.today()
     due_templates = db.scalars(
         select(RecurringInvoice)
@@ -174,11 +179,19 @@ def process_due_recurring_invoices(db: Session, *, today: date | None = None) ->
 
     created: list[Invoice] = []
     for rec in due_templates:
-        if rec.end_date is not None and rec.next_run_date > rec.end_date:
-            rec.is_active = False
-            db.commit()
-            continue
-        inv = run_recurring_invoice(db, rec, run_date=ref_day, trigger="scheduled")
-        if inv is not None:
-            created.append(inv)
+        periods = 0
+        while rec.is_active and rec.next_run_date <= ref_day and periods < max_periods_per_template:
+            if rec.end_date is not None and rec.next_run_date > rec.end_date:
+                rec.is_active = False
+                db.commit()
+                break
+            prev_period = rec.next_run_date
+            inv = run_recurring_invoice(db, rec, run_date=prev_period, trigger="scheduled")
+            if inv is not None:
+                created.append(inv)
+            db.refresh(rec)
+            periods += 1
+            if rec.next_run_date <= prev_period:
+                # Defensive guard so a malformed cursor can never loop forever
+                break
     return created

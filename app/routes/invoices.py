@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app.auth import add_flash, get_current_user, require_csrf
+from app.config import get_base_url
 from app.database import get_db
 from app.mockpay.provider import MockPayProvider
 from app.models import Customer, Invoice, Item, PaymentAttempt, PaymentOrder, ScanRecord, User
@@ -616,7 +617,7 @@ def invoice_detail(
         inv.share_token = secrets.token_urlsafe(16)
         db.commit()
 
-    base_url = str(request.base_url).rstrip("/")
+    base_url = get_base_url(request)
     pay_url = f"{base_url}/pay/{inv.share_token}"
     wa_text = (
         f"Hello {inv.customer.name}, here is your invoice {inv.invoice_number} "
@@ -982,7 +983,7 @@ def download_invoice_pdf(
         inv.share_token = secrets.token_urlsafe(16)
         db.commit()
 
-    pay_url = f"{str(request.base_url).rstrip('/')}/pay/{inv.share_token}"
+    pay_url = f"{get_base_url(request)}/pay/{inv.share_token}"
     pdf_bytes = generate_invoice_pdf(inv, user, pay_url)
     return Response(
         content=pdf_bytes,

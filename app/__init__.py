@@ -20,7 +20,7 @@ from app.auth import (
     get_current_user_optional,
     safe_next_url,
 )
-from app.config import settings
+from app.config import get_scheduler_mode, settings
 from app.database import SessionLocal, init_db, is_transient_db_error
 from app.mockpay import api as mockpay_api
 from app.mockpay import checkout as mockpay_checkout
@@ -29,7 +29,7 @@ from app.mockpay.provider import MockPayProvider
 from app.mockpay.store import init_mockpay_db
 from app.mockpay.webhook import set_webhook_app
 from app.models import User
-from app.routes import assistant, auth_routes, customers, dashboard, invoices, items, payments, public, recurring, reminders, scan
+from app.routes import assistant, auth_routes, cron, customers, dashboard, invoices, items, payments, public, recurring, reminders, scan
 from app.services.payment_service import reconcile_stale_orders
 from app.services.scheduler_service import start_scheduler, stop_scheduler
 from app.utils import format_inr
@@ -65,12 +65,13 @@ async def lifespan(app: FastAPI):
     init_mockpay_db()
     set_webhook_app(app)
     start_scheduler(app)
-    task = asyncio.create_task(_reconcile_loop(app))
+    task = asyncio.create_task(_reconcile_loop(app)) if get_scheduler_mode() == "internal" else None
     try:
         yield
     finally:
         stop_scheduler(app)
-        task.cancel()
+        if task is not None:
+            task.cancel()
 
 
 def create_app() -> FastAPI:
@@ -185,6 +186,7 @@ def create_app() -> FastAPI:
     app.include_router(recurring.router)
     app.include_router(reminders.router)
     app.include_router(assistant.router)
+    app.include_router(cron.router)
 
     # Decoupled MockPay payment gateway module
     app.include_router(mockpay_api.router)

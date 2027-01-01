@@ -1,15 +1,13 @@
 """Bill preprocessing (Pillow + OpenCV), multi-page PDF rendering, Tesseract OCR, and regex parser."""
 
+from __future__ import annotations
+
 import os
 import re
 import shutil
 from datetime import date, datetime
 from io import BytesIO
 
-import cv2
-import numpy as np
-import pypdfium2 as pdfium
-import pytesseract
 from dotenv import load_dotenv
 from PIL import Image, ImageOps, UnidentifiedImageError
 
@@ -39,6 +37,8 @@ def _configure_tesseract() -> str | None:
     ]
     for path in candidates:
         if path and os.path.isfile(path):
+            import pytesseract
+
             pytesseract.pytesseract.tesseract_cmd = path
             return path
     return None
@@ -51,6 +51,8 @@ def is_pdf_bytes(file_bytes: bytes) -> bool:
 def load_document_pages(file_bytes: bytes, max_pages: int = 5) -> list[Image.Image]:
     """Load an image (with EXIF auto-orient) or render up to max_pages of a PDF to RGB PIL Images."""
     if is_pdf_bytes(file_bytes):
+        import pypdfium2 as pdfium
+
         try:
             pdf = pdfium.PdfDocument(file_bytes)
         except Exception as exc:
@@ -84,6 +86,8 @@ def _detect_osd_rotation(img: Image.Image) -> int:
     """Detect 90/180/270 clockwise rotation needed using Tesseract OSD. Returns 0 if unsure."""
     if not _configure_tesseract():
         return 0
+    import pytesseract
+
     try:
         osd = pytesseract.image_to_osd(img, config="--psm 0")
     except (pytesseract.TesseractError, pytesseract.TesseractNotFoundError, RuntimeError):
@@ -99,8 +103,11 @@ def _detect_osd_rotation(img: Image.Image) -> int:
     return 0
 
 
-def _deskew_cv(gray: np.ndarray) -> np.ndarray:
+def _deskew_cv(gray: "np.ndarray") -> "np.ndarray":
     """Estimate and correct small skew angles (-15 to +15 deg) using OpenCV."""
+    import cv2
+    import numpy as np
+
     h, w = gray.shape[:2]
     if h < 100 or w < 100:
         return gray
@@ -144,6 +151,9 @@ def _deskew_cv(gray: np.ndarray) -> np.ndarray:
 
 def _enhance_color_for_llm(img: Image.Image) -> Image.Image:
     """Gentle OpenCV contrast enhancement on luminance channel for vision LLM readability."""
+    import cv2
+    import numpy as np
+
     rgb = np.array(img.convert("RGB"))
     lab = cv2.cvtColor(rgb, cv2.COLOR_RGB2LAB)
     l_ch, a_ch, b_ch = cv2.split(lab)
@@ -174,6 +184,9 @@ def preprocess_for_llm(img: Image.Image, max_dim: int = 1152) -> bytes:
 
 def _preprocess_pil_for_tesseract(img: Image.Image) -> Image.Image:
     """OSD rotation -> grayscale -> upscale if small -> deskew -> light denoise -> CLAHE contrast."""
+    import cv2
+    import numpy as np
+
     rot = _detect_osd_rotation(img)
     if rot:
         img = img.rotate(-rot, expand=True)
@@ -198,6 +211,9 @@ def _preprocess_pil_for_tesseract(img: Image.Image) -> Image.Image:
 
 def _preprocess_adaptive_backup(gray_img: Image.Image) -> Image.Image:
     """Adaptive threshold backup for uneven-lighting or faded thermal receipts."""
+    import cv2
+    import numpy as np
+
     arr = np.array(gray_img.convert("L"))
     adapt = cv2.adaptiveThreshold(
         arr, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 31, 12
@@ -221,6 +237,8 @@ def extract_text_from_image(image_bytes: bytes) -> str:
             "Install Tesseract on Windows and set TESSERACT_CMD in your .env file "
             "(e.g., C:\\Program Files\\Tesseract-OCR\\tesseract.exe)."
         )
+    import pytesseract
+
     texts: list[str] = []
     for page in pages:
         processed = _preprocess_pil_for_tesseract(page)

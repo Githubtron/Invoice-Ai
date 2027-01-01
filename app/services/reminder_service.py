@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
-from app.config import settings
+from app.config import get_base_url, settings
 from app.models import Invoice, PaymentAttempt, PaymentOrder, ReminderLog, User
 from app.services.activity_service import log_activity
 
@@ -156,7 +156,7 @@ def send_invoice_reminder(
         invoice.share_token = secrets.token_urlsafe(16)
         db.flush()
 
-    root = (base_url or os.getenv("APP_BASE_URL", settings.app_base_url)).rstrip("/")
+    root = (base_url or get_base_url()).rstrip("/")
     pay_url = f"{root}/pay/{invoice.share_token}"
     message = build_reminder_message(invoice, user, pay_url, today=today)
     wa_url = build_whatsapp_reminder_url(invoice, user, pay_url, today=today)
