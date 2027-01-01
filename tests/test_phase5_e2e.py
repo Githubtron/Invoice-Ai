@@ -27,7 +27,6 @@ def e2e_server(tmp_path_factory):
     env.pop("PYTEST_CURRENT_TEST", None)
     env["DATABASE_URL"] = f"sqlite:///{inv_db.as_posix()}"
     env["MOCKPAY_DB_PATH"] = str(mpay_db)
-    env["E2E_UPLOADS_ROOT"] = str(tmp_dir / "uploads")
     env["NO_PROXY"] = "127.0.0.1,localhost"
     env["GROQ_API_KEY"] = "e2e-test-key"
 

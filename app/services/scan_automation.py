@@ -3,9 +3,11 @@
 import re
 import secrets
 from datetime import date, timedelta
+from io import BytesIO
 from pathlib import Path
 from typing import Callable, Optional
 
+from PIL import Image
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
@@ -22,25 +24,46 @@ from app.services.invoice_service import (
     parse_rupees_to_paise,
     parse_signed_round_off_to_paise,
 )
+from app.services.ocr_service import load_document_pages
 
-UPLOADS_ROOT = Path("uploads") / "scans"
-
-
-def _safe_filename(name: str | None) -> str:
-    base = Path(name or "bill.jpg").name
-    cleaned = re.sub(r"[^A-Za-z0-9._\-]", "_", base).strip("_")
-    return cleaned[:100] or "bill.jpg"
+MAX_STORED_IMAGE_BYTES = 300 * 1024  # 300 KB cap for DB-stored bill previews
 
 
-def save_scan_file(user_id: int, image_hash: str, filename: str, raw_bytes: bytes) -> str:
-    """Persist the uploaded bill image/PDF under uploads/scans/user_{id}/ and return relative path."""
-    folder = UPLOADS_ROOT / f"user_{user_id}"
-    folder.mkdir(parents=True, exist_ok=True)
-    safe = _safe_filename(filename)
-    dest = folder / f"{image_hash[:16]}_{safe}"
-    if not dest.exists():
-        dest.write_bytes(raw_bytes)
-    return dest.as_posix()
+def compress_bill_image_for_db(
+    raw_bytes: bytes,
+    *,
+    max_bytes: int = MAX_STORED_IMAGE_BYTES,
+    max_dim: int = 1600,
+) -> tuple[bytes, str]:
+    """Downscale and JPEG-compress a bill image (or PDF page 1) to fit within max_bytes."""
+    pages = load_document_pages(raw_bytes, max_pages=1)
+    img = pages[0].convert("RGB")
+    w, h = img.size
+    if max(w, h) > max_dim:
+        scale = max_dim / float(max(w, h))
+        img = img.resize((max(1, int(w * scale)), max(1, int(h * scale))), Image.Resampling.LANCZOS)
+
+    data = b""
+    for _resize_round in range(8):
+        for quality in (82, 72, 62, 52, 42, 34):
+            buf = BytesIO()
+            img.save(buf, format="JPEG", quality=quality, optimize=True, progressive=True)
+            data = buf.getvalue()
+            if len(data) <= max_bytes:
+                return data, "image/jpeg"
+        w, h = img.size
+        if max(w, h) <= 240:
+            break
+        img = img.resize((max(1, int(w * 0.78)), max(1, int(h * 0.78))), Image.Resampling.LANCZOS)
+
+    # Final ultra-compact pass if image had extreme high-frequency noise
+    for quality in (26, 20, 14):
+        buf = BytesIO()
+        img.save(buf, format="JPEG", quality=quality, optimize=True)
+        data = buf.getvalue()
+        if len(data) <= max_bytes:
+            return data, "image/jpeg"
+    return data, "image/jpeg"
 
 
 def detect_bill_direction(result: BillExtractionResult, user: User) -> tuple[str, str, str]:
@@ -298,7 +321,7 @@ def process_scanned_bill(
     if cp_name and not result.party_name:
         result.party_name = cp_name
 
-    stored_path = save_scan_file(user.id, result.image_hash, filename, raw_bytes)
+    image_data, stored_content_type = compress_bill_image_for_db(raw_bytes)
 
     customers = db.scalars(
         select(Customer).where(Customer.user_id == user.id).order_by(Customer.name.asc())
@@ -355,8 +378,10 @@ def process_scanned_bill(
         invoice_id=None,
         image_hash=result.image_hash,
         original_filename=filename or "bill.jpg",
-        stored_path=stored_path,
-        content_type=content_type or "image/jpeg",
+        stored_path="",
+        image_data=image_data,
+        image_size_bytes=len(image_data),
+        content_type=stored_content_type,
         direction=direction,
         extractor_used=result.extractor_used,
         model_used=result.model_used,

@@ -198,7 +198,10 @@ def test_auto_create_end_to_end_draft_only_source_link_and_undo(monkeypatch):
         assert inv.auto_created is True
         assert inv.created_from_scan is True
         assert inv.direction == "purchase"
-        assert Path(sr.stored_path).is_file()
+        assert sr.stored_path == ""
+        assert sr.image_data is not None
+        assert 0 < len(sr.image_data) <= 300 * 1024
+        assert sr.image_size_bytes == len(sr.image_data)
         assert sr.auto_created_customer_id is not None
 
         # Undo deletes draft invoice & orphaned auto-created customer

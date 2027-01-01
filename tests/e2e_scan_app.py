@@ -13,11 +13,7 @@ os.environ.pop("PYTEST_CURRENT_TEST", None)
 os.environ["GROQ_API_KEY"] = "e2e-test-key"
 
 from app import create_app
-from app.services import bill_extractor, scan_automation
-
-if os.getenv("E2E_UPLOADS_ROOT"):
-    from pathlib import Path
-    scan_automation.UPLOADS_ROOT = Path(os.getenv("E2E_UPLOADS_ROOT"))
+from app.services import bill_extractor
 
 # Prevent load_dotenv(override=True) inside the uvicorn subprocess from overwriting the test key
 bill_extractor.load_dotenv = lambda *_a, **_kw: False

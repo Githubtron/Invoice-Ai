@@ -5,7 +5,7 @@ from io import BytesIO
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -297,9 +297,12 @@ def scan_review_record(
         )
 
     image_data_uri = None
-    src_path = Path(sr.stored_path)
-    if src_path.is_file():
-        image_data_uri = _build_preview_data_uri(src_path.read_bytes(), sr.content_type)
+    if sr.image_data:
+        image_data_uri = _build_preview_data_uri(sr.image_data, sr.content_type)
+    elif sr.stored_path:
+        src_path = Path(sr.stored_path)
+        if src_path.is_file():
+            image_data_uri = _build_preview_data_uri(src_path.read_bytes(), sr.content_type)
 
     parsed = result.to_legacy_dict()
     inv_num = parsed.get("invoice_number") or generate_invoice_number(db, user.id)
@@ -345,10 +348,20 @@ def scan_source_file(
     )
     if not sr:
         return HTMLResponse("Source bill not found.", status_code=404)
-    path = Path(sr.stored_path)
-    if not path.is_file():
-        return HTMLResponse("Source file is no longer available on disk.", status_code=404)
-    return FileResponse(path=str(path), media_type=sr.content_type or "application/octet-stream")
+    if sr.image_data:
+        return Response(
+            content=sr.image_data,
+            media_type=sr.content_type or "image/jpeg",
+            headers={
+                "Cache-Control": "private, max-age=3600",
+                "Content-Disposition": f'inline; filename="scan_{sr.id}.jpg"',
+            },
+        )
+    if sr.stored_path:
+        path = Path(sr.stored_path)
+        if path.is_file():
+            return FileResponse(path=str(path), media_type=sr.content_type or "application/octet-stream")
+    return HTMLResponse("Source bill image is not available.", status_code=404)
 
 
 @router.post("/records/{scan_record_id}/undo", dependencies=[Depends(require_csrf)])
