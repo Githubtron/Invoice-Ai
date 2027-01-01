@@ -3,18 +3,24 @@ services:
     name: invoiceai
     runtime: docker
     plan: free
-    healthCheckPath: /health
+    healthCheckPath: /healthz
     envVars:
       - key: DEBUG
         value: "false"
       - key: COOKIE_SECURE
         value: "true"
+      - key: SCHEDULER_MODE
+        value: "external"
+      - key: MOCKPAY_DB_PATH
+        value: /tmp/mockpay_gateway.db
       - key: SECRET_KEY
         generateValue: true
+      - key: CRON_SECRET
+        generateValue: true
       - key: DATABASE_URL
-        value: sqlite:///./invoiceai.db
-      - key: MOCKPAY_DB_PATH
-        value: mockpay_gateway.db
+        sync: false
+      - key: BASE_URL
+        sync: false
       - key: GROQ_API_KEY
         sync: false
       - key: LITELLM_MODEL
@@ -35,5 +41,3 @@ services:
         sync: false
       - key: SMTP_USE_TLS
         value: "true"
-      - key: APP_BASE_URL
-        sync: false
