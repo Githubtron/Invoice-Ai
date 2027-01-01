@@ -127,7 +127,14 @@ Force the next payment outcome, delay webhooks, drop the next webhook (then clic
 
 ## Screenshots
 
-- `[Screenshot Placeholder: Desktop Dashboard & Who Owes Me]` (`docs/screenshots/dashboard.png`)
-- `[Screenshot Placeholder: Fast Invoice Builder with Live Totals]` (`docs/screenshots/invoice-builder.png`)
-- `[Screenshot Placeholder: MockPay Hosted Checkout & 3DS OTP]` (`docs/screenshots/mockpay-checkout.png`)
-- `[Screenshot Placeholder: Mobile 390px Responsive View]` (`docs/screenshots/mobile-view.png`)
+### Desktop Dashboard & Who Owes Me
+![Desktop Dashboard & Who Owes Me](docs/screenshots/dashboard.png)
+
+### Fast Invoice Builder with Live Totals
+![Fast Invoice Builder with Live Totals](docs/screenshots/invoice-builder.png)
+
+### MockPay Hosted Checkout & 3DS OTP
+![MockPay Hosted Checkout & 3DS OTP](docs/screenshots/mockpay-checkout.png)
+
+### Mobile 390px Responsive View
+<img src="docs/screenshots/mobile-view.png" alt="Mobile 390px Responsive View" width="390" />
